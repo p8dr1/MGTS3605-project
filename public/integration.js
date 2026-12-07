@@ -1,0 +1,1357 @@
+/* Keep the supplied visual renderers; replace demo controllers with server workflows. */
+const el = (id) => document.getElementById(id);
+const escapeHTML = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+let savedCourses = [],
+  activeCourse = null,
+  serverMode = null,
+  loadingCourse = false,
+  quizAnswers = [],
+  pendingRequest = false,
+  viewVersion = 0;
+let studyQueue = Promise.resolve();
+async function request(path, method = "GET", data) {
+  const r = await fetch("/api" + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    ...(data ? { body: JSON.stringify(data) } : {}),
+  });
+  const x = await r.json();
+  if (!r.ok) throw Error(x.error || "请求失败");
+  return x;
+}
+const endpoint = (action) => "/courses/" + activeCourse.id + "/" + action;
+let courseGenerationPollTimer = null;
+let activeCourseGenerationId = "";
+let lastCourseGenerationStep = 1;
+function renderCourseGeneration(progress) {
+  const panel = el("courseGenerationProgress");
+  if (!panel) return;
+  const step = Math.max(1, Math.min(5, Number(progress.step) || 1));
+  const status = progress.status || "running";
+  lastCourseGenerationStep = step;
+  panel.hidden = false;
+  panel.dataset.status = status;
+  el("courseGenerationStage").textContent = progress.stage || "正在生成课程";
+  el("courseGenerationStep").textContent = status === "completed" ? "已完成" : status === "failed" ? "未完成" : `阶段 ${step}/5`;
+  el("courseGenerationDetail").textContent = progress.detail || "正在等待后端返回实际执行进度。";
+  panel.querySelectorAll("[data-course-generation-step]").forEach((item) => {
+    const itemStep = Number(item.dataset.courseGenerationStep);
+    const state = status === "completed" || itemStep < step
+      ? "completed"
+      : itemStep === step
+        ? status === "failed" ? "failed" : "active"
+        : "pending";
+    item.dataset.state = state;
+    const marker = item.querySelector("span");
+    marker.textContent = state === "completed" ? "✓" : state === "failed" ? "!" : String(itemStep);
+  });
+}
+function stopCourseGenerationPolling() {
+  clearTimeout(courseGenerationPollTimer);
+  courseGenerationPollTimer = null;
+  activeCourseGenerationId = "";
+}
+async function pollCourseGeneration(id) {
+  if (activeCourseGenerationId !== id) return;
+  try {
+    const progress = await request("/course-generation/" + id);
+    if (activeCourseGenerationId !== id) return;
+    renderCourseGeneration(progress);
+    if (progress.status === "running")
+      courseGenerationPollTimer = setTimeout(() => pollCourseGeneration(id), 500);
+  } catch {
+    if (activeCourseGenerationId === id && pendingRequest)
+      courseGenerationPollTimer = setTimeout(() => pollCourseGeneration(id), 700);
+  }
+}
+function beginCourseGenerationProgress(id) {
+  stopCourseGenerationPolling();
+  activeCourseGenerationId = id;
+  renderCourseGeneration({ status: "running", step: 1, stage: "正在提交课程生成任务", detail: "正在连接后端，随后会显示实际检索与生成阶段。" });
+  courseGenerationPollTimer = setTimeout(() => pollCourseGeneration(id), 200);
+}
+function currentLesson() {
+  return activeCourse?.units
+    .flatMap((u) => u.lessons)
+    .find((l) => l.id === appState.activeUnitId);
+}
+function safeExternalUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+function researchSources() {
+  return (Array.isArray(activeCourse?.research?.sources)
+    ? activeCourse.research.sources
+    : []
+  ).filter(
+    (source) =>
+      safeExternalUrl(source?.url) ||
+      (source?.kind === "pdf" && String(source?.text || "").trim()),
+  );
+}
+function researchSourceKind(source) {
+  if (source?.kind === "pdf") return "PDF 教材原文";
+  const text = [source.title, source.snippet, ...(source.queries || [])].join(" ");
+  if (/syllabus|课程大纲|教学大纲|course outline|opencourseware/i.test(text))
+    return "课程大纲";
+  if (/table of contents|书籍目录|教材目录|图书目录|textbook|目录/i.test(text))
+    return "书籍目录";
+  return "网页资料";
+}
+function researchSourceHost(source) {
+  if (source?.kind === "pdf") return String(source.fileName || source.title || "PDF 教材");
+  try {
+    return new URL(safeExternalUrl(source.url)).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+function unitSourceLink(source) {
+  const id = String(source.id || "来源");
+  const title = String(source.title || researchSourceHost(source) || id);
+  if (source.kind === "pdf")
+    return (
+      '<button type="button" class="unit-source-link" data-pdf-source="' +
+      escapeHTML(id) +
+      '" title="查看 ' +
+      escapeHTML(id + "：" + title) +
+      ' 的原文证据" aria-label="查看 ' +
+      escapeHTML(id + "：" + title) +
+      ' 的原文证据"><span>' +
+      escapeHTML(id) +
+      '</span><i data-lucide="file-search" class="w-3 h-3"></i></button>'
+    );
+  return (
+    '<a class="unit-source-link" href="' +
+    escapeHTML(safeExternalUrl(source.url)) +
+    '" target="_blank" rel="noopener noreferrer" title="' +
+    escapeHTML(title) +
+    '" aria-label="在新标签页打开 ' +
+    escapeHTML(id + "：" + title) +
+    '"><span>' +
+    escapeHTML(id) +
+    '</span><i data-lucide="external-link" class="w-3 h-3"></i></a>'
+  );
+}
+function renderResearchSourceUI() {
+  const sources = researchSources();
+  el("researchSourceCount").textContent = sources.length
+    ? "(" + sources.length + ")"
+    : "(0)";
+  const unitIndex = activeCourse.units.findIndex((unit) =>
+    unit.lessons.some((lesson) => lesson.id === appState.activeUnitId),
+  );
+  const unit = activeCourse.units[unitIndex];
+  const card = el("courseOutlineContainer").children[unitIndex];
+  if (!unit || !card || !Array.isArray(unit.sourceIds)) return;
+  const byId = new Map(sources.map((source) => [source.id, source]));
+  const citedSources = unit.sourceIds.map((id) => byId.get(id)).filter(Boolean);
+  if (!citedSources.length) return;
+  const links = document.createElement("div");
+  links.className = "unit-source-links";
+  links.innerHTML =
+    "<span>本单元参考</span>" + citedSources.map(unitSourceLink).join("");
+  links.querySelectorAll("[data-pdf-source]").forEach((button) =>
+    button.addEventListener("click", () => openPdfEvidence(button.dataset.pdfSource)),
+  );
+  card.appendChild(links);
+  lucide.createIcons();
+}
+function pdfPageLabel(source) {
+  return Number.isInteger(source?.pageNumber) && source.pageNumber > 0
+    ? "第 " + source.pageNumber + " 页"
+    : "页码未返回";
+}
+function pdfSourceProvider(source) {
+  if (source?.provider) return source.provider;
+  if (activeCourse?.research?.provider) return activeCourse.research.provider;
+  return activeCourse?.research?.kind === "gemini-file-search-pdf" ? "gemini" : "";
+}
+function pdfProvenanceText(source) {
+  const provider = pdfSourceProvider(source);
+  if (provider === "aliyun-bailian")
+    return "原文由阿里云百炼 Retrieve 实际返回；页码只读取节点 metadata 中明确存在的页码字段，未返回时标为“页码未返回”，不会推测或补写。";
+  if (provider === "gemini")
+    return "这是旧版 Gemini 课程证据；页码仅采用当时 grounding metadata 实际返回的 pageNumber，未返回时不会推测。";
+  return "原文与页码按课程保存的真实检索记录展示；没有返回页码时不会推测或补写。";
+}
+function pdfSupportingClaims(source) {
+  const claims = Array.isArray(source?.supportedClaims)
+    ? source.supportedClaims.filter(Boolean)
+    : [];
+  if (!claims.length) return "";
+  const label = pdfSourceProvider(source) === "gemini"
+    ? "旧版 Gemini groundingSupports 对应段落"
+    : "检索服务返回的对应支持段落";
+  return '<div class="mt-3"><p class="text-xs font-semibold text-slate-700">' +
+    label +
+    "</p>" +
+    claims
+      .map(
+        (claim) =>
+          '<p class="research-source-snippet whitespace-pre-wrap">' +
+          escapeHTML(claim) +
+          "</p>",
+      )
+      .join("") +
+    "</div>";
+}
+function openPdfEvidence(id) {
+  const source = researchSources().find(
+    (item) => item.kind === "pdf" && String(item.id) === String(id),
+  );
+  if (!source) return showToast("没有找到这条 PDF 证据");
+  dialog(
+    '<button type="button" onclick="openResearchSources()" class="text-xs text-indigo-600 min-h-11">‹ 返回全部参考资料</button><h3 class="font-bold mb-2">' +
+      escapeHTML(source.id + " · " + (source.title || source.fileName || "PDF 教材")) +
+      '</h3><p class="research-source-intro">' +
+      escapeHTML(pdfProvenanceText(source)) +
+      '</p><div class="research-source-meta"><span>' +
+      escapeHTML(source.fileName || source.title || "PDF 教材") +
+      "</span><span>" +
+      escapeHTML(source.chapter || "章节未标注") +
+      "</span><span>" +
+      escapeHTML(pdfPageLabel(source)) +
+      '</span></div><p class="research-source-snippet"><strong>用途：</strong>' +
+      escapeHTML(source.usage || "用于生成对应单元的课程内容") +
+      '</p><h4 class="text-sm font-semibold mt-5 mb-2">PDF 原文证据</h4><p class="research-source-evidence">' +
+      escapeHTML(source.text) +
+      '</p><h4 class="text-sm font-semibold mt-5 mb-2">检索说明</h4><p class="research-source-snippet whitespace-pre-wrap">' +
+      escapeHTML(source.purpose || "检索服务未返回额外说明") +
+      "</p>" +
+      pdfSupportingClaims(source),
+  );
+}
+function openResearchSources() {
+  if (!activeCourse) return;
+  const sources = researchSources();
+  if (!sources.length) {
+    dialog(
+      '<h3 class="font-bold mb-3">参考资料</h3><p class="research-source-intro">这门课程没有可显示的网络检索来源或 PDF 原文证据。内置示范课、未启用检索时创建的课程或旧版课程可能没有来源记录。</p>',
+    );
+    return;
+  }
+  const items = sources
+    .map((source, index) => {
+      const id = String(source.id || (source.kind === "pdf" ? "P" : "S") + (index + 1));
+      const title = String(source.title || researchSourceHost(source) || id);
+      if (source.kind === "pdf")
+        return (
+          '<article class="research-source-item"><div><div class="research-source-meta"><span class="research-source-id">' +
+          escapeHTML(id) +
+          "</span><span>PDF 教材原文</span><span>" +
+          escapeHTML(source.chapter || "章节未标注") +
+          "</span><span>" +
+          escapeHTML(pdfPageLabel(source)) +
+          '</span></div><h4 class="research-source-title">' +
+          escapeHTML(title) +
+          '</h4><p class="research-source-host">' +
+          escapeHTML(source.fileName || title) +
+          '</p><p class="research-source-snippet"><strong>用途：</strong>' +
+          escapeHTML(source.usage || "用于生成对应单元的课程内容") +
+          '</p><details class="mt-2"><summary class="cursor-pointer min-h-11 flex items-center text-xs font-semibold text-indigo-700">展开原文证据</summary><p class="research-source-evidence">' +
+          escapeHTML(source.text) +
+          "</p>" +
+          pdfSupportingClaims(source) +
+          '</details></div><button type="button" class="research-source-link" data-open-pdf="' +
+          escapeHTML(id) +
+          '" aria-label="单独查看 ' +
+          escapeHTML(id + "：" + title) +
+          '"><i data-lucide="file-search" class="w-4 h-4"></i><span>查看详情</span></button></article>'
+        );
+      const site = [source.siteName, researchSourceHost(source)]
+        .filter(Boolean)
+        .join(" · ");
+      return (
+        '<article class="research-source-item"><div><div class="research-source-meta"><span class="research-source-id">' +
+        escapeHTML(id) +
+        "</span><span>" +
+        researchSourceKind(source) +
+        "</span></div><h4 class=\"research-source-title\">" +
+        escapeHTML(title) +
+        '</h4><p class="research-source-host">' +
+        escapeHTML(site) +
+        '</p><p class="research-source-snippet">' +
+        escapeHTML(source.snippet || "该来源没有返回摘要，请打开原网页查看。") +
+        '</p></div><a class="research-source-link" href="' +
+        escapeHTML(safeExternalUrl(source.url)) +
+        '" target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开 ' +
+        escapeHTML(id + "：" + title) +
+        '"><i data-lucide="external-link" class="w-4 h-4"></i><span>访问来源</span></a></article>'
+      );
+    })
+    .join("");
+  dialog(
+    '<h3 class="font-bold mb-2">参考资料 <span class="text-sm text-slate-500">' +
+      sources.length +
+      ' 项</span></h3><p class="research-source-intro">S 编号为网络资料，点击可访问原网站；P 编号为 PDF 原文证据，可核对文件名、章节、页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p><div class="research-source-list">' +
+      items +
+      "</div>",
+  );
+  el("workModal").querySelectorAll("[data-open-pdf]").forEach((button) =>
+    button.addEventListener("click", () => openPdfEvidence(button.dataset.openPdf)),
+  );
+  lucide.createIcons();
+}
+function error(e) {
+  showToast(e.message || String(e));
+}
+function dialog(html) {
+  const modal = el("workModal");
+  modal.innerHTML =
+    '<button type="button" aria-label="关闭对话框" onclick="document.getElementById(\'workModal\').close()" class="float-right min-w-11 min-h-11 text-slate-500">✕</button>' +
+    html;
+  if (!modal.open) modal.showModal();
+}
+el("workModal").addEventListener("close", () => {
+  clearTimeout(pdfPollTimer);
+  pdfPollTimer = null;
+  pdfModalCourseId = "";
+});
+function button(text, onclick) {
+  return (
+    '<button class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs mt-3" onclick="' +
+    onclick +
+    '">' +
+    text +
+    "</button>"
+  );
+}
+function stopPlayback() {
+  clearInterval(appState.playbackTimer);
+  window.speechSynthesis?.cancel();
+  appState.isPlaying = false;
+  appState.isInterrupted = false;
+  el("interruptBanner").classList.add("hidden");
+  updatePlayPauseUI();
+}
+const originalFormat = formatInlineMarkdown;
+formatInlineMarkdown = (text) => originalFormat(escapeHTML(text));
+const originalAppend = appendChatMessage;
+appendChatMessage = (role, text, loading = false) =>
+  originalAppend(role, role === "user" ? escapeHTML(text) : text, loading);
+const originalInsert = insertAdaptBoardBlock;
+insertAdaptBoardBlock = (question, r) => {
+  originalInsert(escapeHTML(question), {
+    ...r,
+    boardTitle: escapeHTML(r.boardTitle),
+    formula: escapeHTML(REAMath.normalizeFormula(r.formula)),
+  });
+  const block = el("whiteboardContent").lastElementChild;
+  if (r.sources?.length) {
+    const sources = document.createElement("div");
+    sources.className = "mt-3 text-xs text-slate-600";
+    sources.innerHTML = r.sources
+      .map(
+        (s, i) =>
+          '<details class="my-2"><summary class="cursor-pointer">[' +
+          (i + 1) +
+          "] " +
+          escapeHTML(s.name) +
+          " · 片段 " +
+          s.chunk +
+          '</summary><p class="p-2 whitespace-pre-wrap">' +
+          escapeHTML(s.text) +
+          "</p></details>",
+      )
+      .join("");
+    block.appendChild(sources);
+  }
+};
+typewriteText = (element, text, done) => {
+  let i = 0;
+  const tick = () => {
+    if (!element.isConnected) return;
+    const len = String(text || "").length;
+    i = Math.min(len, i + 5);
+    element.innerHTML = formatInlineMarkdown(String(text || "").slice(0, i));
+    if (i < len) setTimeout(tick, 12);
+    else done?.();
+  };
+  tick();
+};
+function stepsFrom(slides) {
+  const claimLabels = {
+    supported: "已支持",
+    partial: "部分支持",
+    disputed: "存在争议",
+    insufficient: "证据不足",
+  };
+  return slides.map((s, i) => {
+    const bullets = Array.isArray(s.bullets) ? s.bullets : [];
+    const isResearchSupplement = s.researchEvidence === true;
+    const rawExplanation = String(s.narration || "").trim();
+    // E ids belong to one research session; R ids remain available in the evidence disclosure.
+    // Existing saved supplements pass through the same display cleanup, so no regeneration is needed.
+    const fullExplanation = isResearchSupplement
+      ? REAContent.cleanResearchNarration(rawExplanation)
+      : rawExplanation;
+    const claims = isResearchSupplement && Array.isArray(s.claims) ? s.claims : [];
+    const researchEvidenceHtml = claims.length
+      ? `<details class="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 text-xs text-slate-700"><summary class="cursor-pointer min-h-11 flex items-center font-semibold text-indigo-800">查看观点与证据（${claims.length}）</summary><div class="mt-2 space-y-2">${claims.map((claim) => {
+          const status = claimLabels[claim.status] ? claim.status : "insufficient";
+          const evidenceIds = Array.isArray(claim.evidenceIds) ? claim.evidenceIds : [];
+          return `<p class="leading-relaxed"><span class="inline-block mr-2 px-2 py-0.5 rounded-full bg-white text-indigo-700 border border-indigo-100">${claimLabels[status]}</span>${escapeHTML(claim.text)} <span class="text-indigo-600">${evidenceIds.map((id) => `[${escapeHTML(id)}]`).join(" ")}</span></p>`;
+        }).join("")}</div></details>`
+      : "";
+    return {
+      stepNumber: i + 1,
+      tag: "板书 " + String(i + 1).padStart(2, "0"),
+      title: escapeHTML(s.title),
+      narrative: isResearchSupplement && fullExplanation ? fullExplanation : bullets.join("\n\n"),
+      speech: fullExplanation || bullets.join("。"),
+      formula: escapeHTML(REAMath.normalizeFormula(s.formula)),
+      visualType: s.formula ? "formula-callout" : "",
+      calloutLabel: "本节核心关系",
+      calloutText: fullExplanation || "结合例子理解公式的条件与含义。",
+      researchEvidenceHtml,
+    };
+  });
+}
+function syncView() {
+  const c = activeCourse;
+  UNIVERSAL_COURSES.connected = {
+    title: escapeHTML(c.title),
+    defaultUnitId: c.defaultUnitId,
+    units: c.units.map((u) => {
+      const l = u.lessons[0],
+        s = c.study?.[l.id]?.stages || {};
+      return {
+        id: l.id,
+        title: escapeHTML(u.title),
+        stages: s,
+        completed: !!(s.lecture && s.practice && s.test),
+      };
+    }),
+    quickPrompts: [
+      "能结合当前内容举一个具体例子吗？",
+      "这个结论有哪些适用条件或常见误区？",
+    ],
+  };
+  appState.currentCourseKey = "connected";
+  renderCourseOutline();
+  renderResearchSourceUI();
+  updatePresetPillStyles(c.seedKey || "");
+  renderQuickPrompts();
+}
+function latestCourseVersions(courses) {
+  const list = (Array.isArray(courses) ? courses : []).filter((course) => course?.id);
+  const byId = new Map(list.map((course) => [course.id, course]));
+  function chainRoot(course) {
+    const path = [];
+    const positions = new Map();
+    let current = course;
+    while (current) {
+      if (positions.has(current.id)) {
+        return path.slice(positions.get(current.id)).sort()[0];
+      }
+      positions.set(current.id, path.length);
+      path.push(current.id);
+      const parent = byId.get(current.versionOf);
+      if (!parent) return current.id;
+      current = parent;
+    }
+    return course.id;
+  }
+  const groups = new Map();
+  for (const course of list) {
+    const root = chainRoot(course);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(course);
+  }
+  return [...groups.values()]
+    .map((versions) => versions.slice().sort((a, b) =>
+      (Number(b.version) || 1) - (Number(a.version) || 1) ||
+      String(b.created || "").localeCompare(String(a.created || "")) ||
+      String(a.id).localeCompare(String(b.id))
+    )[0])
+    .sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+}
+async function refreshCourseList() {
+  savedCourses = latestCourseVersions(await request("/courses"));
+  el("savedCourses").innerHTML = savedCourses
+    .map(
+      (c) =>
+        '<option value="' +
+        c.id +
+        '" ' +
+        (c.id === activeCourse?.id ? "selected" : "") +
+        ">" +
+        escapeHTML(c.title) +
+        "</option>",
+    )
+    .join("");
+}
+function persistStudy(complete = false) {
+  if (!activeCourse || loadingCourse) return;
+  const id = activeCourse.id,
+    lesson = appState.activeUnitId,
+    stage = appState.activeStage,
+    count = appState.renderedStepCount;
+  studyQueue = studyQueue
+    .catch(() => {})
+    .then(async () => {
+      const x = await request("/courses/" + id + "/study", "POST", {
+        lesson,
+        stage,
+        count,
+        complete,
+      });
+      if (activeCourse?.id === id) {
+        activeCourse.study ??= {};
+        activeCourse.study[lesson] = x;
+        syncView();
+      }
+    })
+    .catch(error);
+  return studyQueue;
+}
+async function loadSavedCourse(id) {
+  try {
+    if (pendingRequest) throw Error("请等待当前生成或追问完成");
+    await persistStudy();
+    await studyQueue;
+    stopPlayback();
+    loadingCourse = true;
+    activeCourse = await request("/courses/" + id);
+    setPageView("course");
+    el("currentCourseName").textContent = activeCourse.title;
+    el("topicInput").value = activeCourse.title;
+    localStorage.setItem("rea_last_course", id);
+    syncView();
+    el("savedCourses").value = id;
+    const unit =
+      activeCourse.lastLesson ||
+      activeCourse.defaultUnitId ||
+      activeCourse.units[0].lessons[0].id;
+    loadingCourse = false;
+    await selectUnit(unit, true);
+  } catch (e) {
+    loadingCourse = false;
+    error(e);
+  }
+}
+switchPresetCourse = async (key) => {
+  const c = savedCourses.find((x) => x.seedKey === key);
+  if (c) await loadSavedCourse(c.id);
+};
+selectUnit = async (id, restore = false) => {
+  try {
+    if (pendingRequest) throw Error("请等待当前请求完成");
+    if (!restore) await persistStudy();
+    stopPlayback();
+    viewVersion++;
+    appState.activeUnitId = id;
+    const l = currentLesson();
+    if (!l) throw Error("单元不存在");
+    el("lessonTitle").textContent = l.title;
+    const state = activeCourse.study?.[id];
+    appState.activeStage = restore ? state?.stage || "lecture" : "lecture";
+    syncView();
+    renderConversation();
+    await showStage(appState.activeStage, restore ? state?.count : 0);
+  } catch (e) {
+    error(e);
+  }
+};
+function renderConversation() {
+  el("chatHistoryList").innerHTML =
+    '<div class="p-3 rounded-xl bg-indigo-50 text-xs text-indigo-900">当前课程：' +
+    escapeHTML(activeCourse.title) +
+    "。可以结合当前板书和已上传资料追问。</div>";
+  for (const m of activeCourse.conversations?.[appState.activeUnitId] || [])
+    appendChatMessage(m.role, m.content);
+}
+async function showStage(stage, count = 0) {
+  const l = currentLesson();
+  appState.activeStage = stage;
+  stopPlayback();
+  const isQuiz = ["practice", "test"].includes(stage);
+  el("whiteboardScrollArea").classList.toggle("hidden", isQuiz);
+  el("whiteboardControls").classList.toggle("hidden", isQuiz);
+  el("quizArea").classList.toggle("hidden", !isQuiz);
+  el("stageBadge").textContent = {
+    lecture: "LECTURE · 白板讲解",
+    learn: "LEARN · 深度拆解",
+    practice: "PRACTICE · 随堂练习",
+    test: "TEST · 单元测评",
+  }[stage];
+  syncView();
+  if (isQuiz) {
+    renderQuiz();
+    return;
+  }
+  if (stage === "learn" && !l.deepSlides && !l.pending) {
+    pendingRequest = true;
+    setREAState("reason");
+    el("whiteboardContent").innerHTML =
+      '<div class="p-5 bg-white rounded-xl text-sm">正在生成推导、反例与迁移应用，请稍候……</div>';
+    try {
+      l.deepSlides = await request(endpoint("deepen"), "POST", {
+        lesson: l.id,
+      });
+    } catch (e) {
+      el("whiteboardContent").innerHTML =
+        '<div class="p-5 text-sm">' +
+        escapeHTML(e.message) +
+        button("重试深入讲解", "switchStage('learn')") +
+        "</div>";
+      throw e;
+    } finally {
+      pendingRequest = false;
+    }
+  }
+  appState.steps =
+    stage === "learn" && l.deepSlides
+      ? stepsFrom(l.deepSlides)
+      : l.originalSteps || stepsFrom(l.slides);
+  appState.renderedStepCount = 0;
+  el("whiteboardContent").innerHTML = "";
+  el("interruptBanner").classList.add("hidden");
+  setREAState("execute");
+  if (count > 0) {
+    for (let i = 0; i < Math.min(count, appState.steps.length); i++)
+      renderNextBoardStep();
+    updatePlayPauseUI();
+    showToast("已恢复到上次板书位置，点击播放继续");
+    for (const [i, m] of (activeCourse.conversations?.[l.id] || []).entries())
+      if (m.board)
+        insertAdaptBoardBlock(
+          activeCourse.conversations[l.id][i - 1]?.content || "历史追问",
+          { ...m.board, sources: m.sources },
+        );
+  } else startBoardPlayback();
+}
+switchStage = async (stage) => {
+  try {
+    if (pendingRequest) throw Error("请等待当前请求完成");
+    await persistStudy();
+    await showStage(
+      stage,
+      activeCourse.study?.[appState.activeUnitId]?.positions?.[stage] || 0,
+    );
+    await persistStudy();
+  } catch (e) {
+    error(e);
+  }
+};
+const baseRenderStep = renderNextBoardStep;
+renderNextBoardStep = () => {
+  baseRenderStep();
+  persistStudy();
+};
+markCurrentStageDone = () => {
+  if (["lecture", "learn"].includes(appState.activeStage)) persistStudy(true);
+};
+replayBoard = () => {
+  if (pendingRequest) return;
+  showStage(appState.activeStage === "learn" ? "learn" : "lecture", 0).catch(
+    error,
+  );
+};
+handleCraftCourse = async () => {
+  const title = el("topicInput").value.trim();
+  if (!title || pendingRequest) return;
+  pendingRequest = true;
+  stopPlayback();
+  setREAState("reason");
+  el("craftBtn").disabled = true;
+  el("craftBtn").querySelector("span").textContent = "正在生成完整课程…";
+  showToast("正在生成课程、各单元板书和专属练习，可能需要一两分钟");
+  try {
+    const c = await request("/courses", "POST", { title });
+    pendingRequest = false;
+    await refreshCourseList();
+    await loadSavedCourse(c.id);
+  } catch (e) {
+    error(e);
+  } finally {
+    pendingRequest = false;
+    el("craftBtn").disabled = false;
+    el("craftBtn").querySelector("span").textContent =
+      "生成新课程路径 (Reason)";
+    setREAState("execute");
+  }
+};
+async function regenerateUnit() {
+  if (pendingRequest) return;
+  if (!confirm("将使用课程资料重新生成本单元，替换当前讲解和题目。继续吗？"))
+    return;
+  pendingRequest = true;
+  stopPlayback();
+  setREAState("reason");
+  showToast("正在根据资料生成本单元……");
+  try {
+    activeCourse = await request(endpoint("regenerate"), "POST", {
+      lesson: appState.activeUnitId,
+    });
+    pendingRequest = false;
+    await selectUnit(appState.activeUnitId, true);
+    showToast("讲解和专属题目已保存");
+  } catch (e) {
+    error(e);
+  } finally {
+    pendingRequest = false;
+    setREAState("execute");
+  }
+}
+handleInterruptSubmit = async (e) => {
+  e?.preventDefault();
+  const q = el("interruptInput").value.trim();
+  if (!q || pendingRequest) return;
+  if (["practice", "test"].includes(appState.activeStage))
+    await showStage(
+      "lecture",
+      activeCourse.study?.[appState.activeUnitId]?.positions?.lecture || 0,
+    );
+  pendingRequest = true;
+  const l = currentLesson();
+  stopPlayback();
+  appState.isInterrupted = true;
+  el("interruptBanner").classList.remove("hidden");
+  setREAState("adapt");
+  el("interruptInput").value = "";
+  appendChatMessage("user", q);
+  const bubble = appendChatMessage("ai", "正在检索资料并组织补充板书……", true);
+  try {
+    const r = await request(endpoint("interrupt"), "POST", {
+      lesson: l.id,
+      question: q,
+      count: appState.renderedStepCount,
+      stage: appState.activeStage,
+    });
+    updateChatMessage(bubble, r.chatReply);
+    insertAdaptBoardBlock(q, r);
+    activeCourse.conversations ??= {};
+    const h = (activeCourse.conversations[l.id] ??= []);
+    h.push(
+      { role: "user", content: q },
+      { role: "assistant", content: r.chatReply, board: r, sources: r.sources },
+    );
+    if (appState.ttsEnabled) speakText(r.chatReply);
+  } catch (e) {
+    updateChatMessage(bubble, e.message + "。可重试或继续原讲解。");
+  } finally {
+    pendingRequest = false;
+  }
+};
+function quizItems() {
+  return (currentLesson().quiz || []).filter(
+    (_, i) => i % 2 === (appState.activeStage === "test" ? 1 : 0),
+  );
+}
+renderQuiz = () => {
+  quizAnswers = [];
+  const qs = quizItems();
+  el("quizTag").textContent =
+    appState.activeStage === "test"
+      ? "TEST · 独立单元测评"
+      : "PRACTICE · 随堂巩固";
+  el("quizBody").innerHTML = qs.length
+    ? qs
+        .map(
+          (q, i) =>
+            '<div class="p-4 mb-3 rounded-xl bg-slate-50 border border-slate-200"><p class="text-sm font-semibold">' +
+            escapeHTML(q.question) +
+            "</p>" +
+            q.options
+              .map(
+                (o, j) =>
+                  '<button class="quiz-opt-' +
+                  i +
+                  ' w-full text-left text-xs p-3 mt-2 border bg-white rounded-xl" onclick="chooseAnswer(' +
+                  i +
+                  "," +
+                  j +
+                  ',this)">' +
+                  String.fromCharCode(65 + j) +
+                  ". " +
+                  escapeHTML(o) +
+                  "</button>",
+              )
+              .join("") +
+            "</div>",
+        )
+        .join("") +
+      button("提交并查看解析", "submitQuiz(this)") +
+      '<div id="attemptResult" class="mt-3 text-sm"></div>'
+    : '<p class="text-sm">本单元尚无题目，请点击「重生成本单元」。</p>';
+  renderMathInContainer(el("quizBody"));
+};
+function chooseAnswer(i, j, b) {
+  quizAnswers[i] = j;
+  document
+    .querySelectorAll(".quiz-opt-" + i)
+    .forEach((x) => x.classList.remove("border-indigo-500", "bg-indigo-50"));
+  b.classList.add("border-indigo-500", "bg-indigo-50");
+}
+async function submitQuiz(btn) {
+  btn.disabled = true;
+  try {
+    const x = await request(endpoint("attempt"), "POST", {
+      lesson: appState.activeUnitId,
+      stage: appState.activeStage,
+      answers: quizAnswers,
+    });
+    activeCourse.study ??= {};
+    activeCourse.study[appState.activeUnitId] = x.study;
+    activeCourse.attempts ??= [];
+    activeCourse.attempts.push(x);
+    el("attemptResult").innerHTML =
+      "<b>得分：" +
+      x.score +
+      " / 100</b>" +
+      x.results
+        .map(
+          (r) =>
+            '<div class="p-3 my-2 rounded-xl ' +
+            (r.correct ? "bg-emerald-50" : "bg-amber-50") +
+            '">' +
+            (r.correct ? "✓ 正确" : "需要复习") +
+            " · " +
+            escapeHTML(r.question) +
+            "<p>正确答案：" +
+            escapeHTML(r.answer) +
+            "</p><p>" +
+            escapeHTML(r.explanation) +
+            "</p></div>",
+        )
+        .join("");
+    syncView();
+    renderMathInContainer(el("attemptResult"));
+  } catch (e) {
+    error(e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+let pdfPollTimer = null;
+let pdfModalCourseId = "";
+let pdfActionPending = false;
+let pendingPdfJob = null;
+function formatPdfSize(bytes) {
+  const size = Number(bytes) || 0;
+  return size >= 1e6
+    ? (size / 1e6).toFixed(1) + " MB"
+    : Math.max(1, Math.round(size / 1000)) + " KB";
+}
+function pdfDocumentStatus(status) {
+  return {
+    uploaded: "等待索引",
+    indexing: "索引中",
+    ready: "可重建",
+    failed: "索引失败",
+  }[status] || status;
+}
+function pdfJobStatus(status) {
+  return {
+    queued: "排队中",
+    running: "重建中",
+    saving: "保存中",
+    completed: "已完成",
+    failed: "已失败",
+  }[status] || status;
+}
+function renderPdfWorkflow(docs, jobs) {
+  const list = el("pdfDocumentList");
+  const jobList = el("pdfJobList");
+  if (!list || !jobList) return;
+  const enabled = serverMode?.pdfTextbook === "enabled";
+  list.innerHTML = docs.length
+    ? docs
+        .map((doc) => {
+          const actions = [];
+          if (doc.status === "failed")
+            actions.push(
+              '<button type="button" class="pdf-action px-3 rounded-xl border border-slate-300 text-xs text-slate-700 hover:bg-slate-100" data-pdf-retry="' +
+                escapeHTML(doc.id) +
+                '">重试索引</button>',
+            );
+          if (doc.canRebuild)
+            actions.push(
+              '<button type="button" class="pdf-action pdf-rebuild-primary px-3 rounded-xl text-white text-xs font-semibold" data-pdf-rebuild="' +
+                escapeHTML(doc.id) +
+                '" ' +
+                (enabled ? "" : "disabled") +
+                ">依据此 PDF 创建课程新版本</button>",
+            );
+          const outline = doc.outline?.units?.length
+            ? '<details class="mt-2"><summary class="cursor-pointer min-h-11 flex items-center text-xs font-semibold text-indigo-700">查看识别出的课程骨架</summary><ol class="list-decimal pl-5 text-xs leading-6 text-slate-600">' +
+              doc.outline.units
+                .map(
+                  (unit) =>
+                    "<li><strong>" +
+                    escapeHTML(unit.title) +
+                    "</strong> · " +
+                    escapeHTML(unit.chapter || "章节未标注") +
+                    "</li>",
+                )
+                .join("") +
+              "</ol></details>"
+            : "";
+          return (
+            '<article class="pdf-document-item"><div class="flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><p class="text-sm font-semibold break-words">' +
+            escapeHTML(doc.name) +
+            '</p><p class="text-xs text-slate-500 mt-1">' +
+            escapeHTML(formatPdfSize(doc.bytes)) +
+            " · " +
+            escapeHTML(pdfDocumentStatus(doc.status)) +
+            '</p></div><div class="flex flex-wrap gap-2">' +
+            actions.join("") +
+            '</div></div><p class="text-xs text-slate-600 mt-2">' +
+            escapeHTML(doc.stage || "") +
+            "</p>" +
+            (doc.error
+              ? '<p class="text-xs text-red-700 mt-2 whitespace-pre-wrap">' +
+                escapeHTML(doc.error) +
+                "</p>"
+              : "") +
+            outline +
+            "</article>"
+          );
+        })
+        .join("")
+    : '<p class="text-xs text-slate-500 py-3">尚未上传 PDF 教材。</p>';
+  jobList.innerHTML = jobs.length
+    ? '<h4 class="text-xs font-bold text-slate-700 mt-5 mb-1">重建任务</h4>' +
+      jobs
+        .map(
+          (job) =>
+            '<article class="pdf-job-item"><div class="flex flex-wrap justify-between gap-2 text-xs"><strong>' +
+            escapeHTML(pdfJobStatus(job.status)) +
+            " · " +
+            (Number(job.progress) || 0) +
+            "%</strong><span>" +
+            escapeHTML(job.stage || "") +
+            '</span></div><progress class="w-full h-2 mt-2 accent-indigo-600" max="100" value="' +
+            Math.max(0, Math.min(100, Number(job.progress) || 0)) +
+            '" aria-label="PDF 课程重建进度"></progress>' +
+            (job.error
+              ? '<p class="text-xs text-red-700 mt-2 whitespace-pre-wrap">' +
+                escapeHTML(job.error) +
+                "</p>"
+              : "") +
+            (job.status === "completed" && job.resultCourse
+              ? '<button type="button" class="pdf-action mt-2 px-3 rounded-xl border border-indigo-300 text-xs text-indigo-700 hover:bg-indigo-50" data-pdf-open-course="' +
+                escapeHTML(job.resultCourse) +
+                '">打开新课程版本</button>'
+              : "") +
+            "</article>",
+        )
+        .join("")
+    : "";
+  list.querySelectorAll("[data-pdf-retry]").forEach((button) =>
+    button.addEventListener("click", () => retryPdfIndex(button.dataset.pdfRetry, button)),
+  );
+  list.querySelectorAll("[data-pdf-rebuild]").forEach((button) =>
+    button.addEventListener("click", () => startPdfRebuild(button.dataset.pdfRebuild, button)),
+  );
+  jobList.querySelectorAll("[data-pdf-open-course]").forEach((button) =>
+    button.addEventListener("click", () => openRebuiltCourse(button.dataset.pdfOpenCourse)),
+  );
+  const live = el("pdfLiveStatus");
+  if (live && !pdfActionPending) {
+    const activeJob = jobs.find((job) => ["queued", "running", "saving"].includes(job.status));
+    const activeDoc = docs.find((doc) => ["uploaded", "indexing"].includes(doc.status));
+    if (activeJob) live.textContent = activeJob.stage + "（" + activeJob.progress + "%）";
+    else if (activeDoc) live.textContent = activeDoc.stage;
+    else if (docs.some((doc) => doc.status === "failed"))
+      live.textContent = "有 PDF 索引失败，请查看原因并重试或重新上传。";
+    else if (docs.some((doc) => doc.status === "ready"))
+      live.textContent = "PDF 已就绪，可创建课程新版本；原课程不会被覆盖。";
+  }
+  lucide.createIcons();
+}
+function pdfWorkflowActive(docs, jobs) {
+  return [...docs, ...jobs].some((item) =>
+    ["uploaded", "indexing", "queued", "running", "saving"].includes(item.status),
+  );
+}
+function schedulePdfPoll(delay = 1200) {
+  clearTimeout(pdfPollTimer);
+  pdfPollTimer = setTimeout(pollPdfWorkflow, delay);
+}
+async function refreshPdfView() {
+  const courseId = pdfModalCourseId;
+  if (!courseId || !el("pdfDocumentList")) return null;
+  const [docs, jobs] = await Promise.all([
+    request("/courses/" + courseId + "/pdf-documents"),
+    request("/courses/" + courseId + "/pdf-jobs"),
+  ]);
+  if (courseId !== pdfModalCourseId || !el("pdfDocumentList")) return null;
+  renderPdfWorkflow(docs, jobs);
+  return { docs, jobs };
+}
+async function pollPdfWorkflow() {
+  const courseId = pdfModalCourseId;
+  if (!courseId || !el("pdfDocumentList")) return;
+  try {
+    const state = await refreshPdfView();
+    if (!state) return;
+    const pending = pendingPdfJob?.courseId === courseId
+      ? state.jobs.find((job) => job.id === pendingPdfJob.id)
+      : null;
+    if (pending?.status === "completed" && pending.resultCourse) {
+      pendingPdfJob = null;
+      await refreshCourseList();
+      el("workModal").close();
+      showToast("PDF 课程新版本已保存，原课程未修改");
+      await loadSavedCourse(pending.resultCourse);
+      return;
+    }
+    if (pending?.status === "failed") {
+      pendingPdfJob = null;
+      showToast("PDF 重建已停止，原课程未修改");
+    }
+    if (pdfWorkflowActive(state.docs, state.jobs) || pending) schedulePdfPoll();
+  } catch (e) {
+    error(e);
+    schedulePdfPoll(3000);
+  }
+}
+async function openMaterials() {
+  const courseId = activeCourse.id;
+  clearTimeout(pdfPollTimer);
+  pdfModalCourseId = courseId;
+  try {
+    const [pdfDocs, pdfJobs] = await Promise.all([
+      request(endpoint("pdf-documents")),
+      request(endpoint("pdf-jobs")),
+    ]);
+    if (activeCourse?.id !== courseId) return;
+    const enabled = serverMode?.pdfTextbook === "enabled";
+    const maxMb = Math.round((Number(serverMode?.pdfMaxBytes) || 100e6) / 1e6);
+    const notice = enabled
+      ? "阿里云百炼负责 PDF 解析、独立知识库索引和原文检索，DeepSeek 依据真实切片生成课程骨架及最终课程。检索不到可核验原文时会停止，不会按模型记忆补写。"
+      : "PDF 教材模式尚未启用：请在服务端配置阿里云 AccessKey、WORKSPACE_ID 和 LLM_API_KEY，然后重启。配置完成后即可在下方上传并索引 PDF。";
+    dialog(
+      '<h3 class="font-bold mb-3">课程资料 · 百炼 PDF</h3><section class="pdf-workflow-section" aria-labelledby="pdfMaterialsTitle"><div class="flex flex-wrap items-center justify-between gap-2"><h4 id="pdfMaterialsTitle" class="text-sm font-bold">PDF 教材模式</h4><span class="text-xs ' +
+        (enabled ? "text-emerald-700" : "text-slate-500") +
+        '">' +
+        (enabled ? "已配置" : "未配置") +
+        '</span></div><p id="pdfConfigNotice" class="text-xs leading-6 text-slate-600 mt-2">' +
+        notice +
+        '</p><label for="pdfFile" class="block text-xs font-semibold mt-4 mb-2">选择 PDF 教材（最大 ' +
+        maxMb +
+        ' MB，原始文件流式上传，不转 Base64）</label><input id="pdfFile" type="file" accept="application/pdf,.pdf" class="text-xs w-full min-h-11" ' +
+        (enabled ? "" : "disabled") +
+        '><label class="flex items-start gap-2 text-xs leading-5 text-slate-700 mt-3 cursor-pointer"><input id="pdfConsent" type="checkbox" class="mt-1 w-4 h-4" ' +
+        (enabled ? "" : "disabled") +
+        '><span>我明确同意将此 PDF 发送至阿里云百炼进行解析、建立独立知识库索引并用于检索；文件名和课程内容将离开本机，云端资料需按自己的保留策略另行管理。</span></label><div class="flex flex-wrap items-center gap-3 mt-3"><button id="pdfUploadBtn" type="button" onclick="uploadPdfTextbook(this)" class="pdf-action pdf-upload-primary px-4 rounded-xl text-white text-xs font-semibold" ' +
+        (enabled ? "" : "disabled") +
+        '>上传并开始索引</button><span id="pdfLiveStatus" role="status" aria-live="polite" class="text-xs text-slate-500">索引期间可关闭弹窗，稍后回到本课程查看。</span></div><label for="pdfCourseTitle" class="block text-xs font-semibold mt-5 mb-2">新课程版本标题</label><input id="pdfCourseTitle" type="text" class="w-full min-h-11 border border-slate-300 rounded-xl px-3 text-sm" value="' +
+        escapeHTML(activeCourse.title + " · PDF 版") +
+        '" ' +
+        (enabled ? "" : "disabled") +
+        '><div id="pdfDocumentList" class="mt-3"></div><div id="pdfJobList"></div></section>',
+    );
+    renderPdfWorkflow(pdfDocs, pdfJobs);
+    lucide.createIcons();
+    if (pdfWorkflowActive(pdfDocs, pdfJobs) || pendingPdfJob?.courseId === courseId)
+      schedulePdfPoll(300);
+  } catch (e) {
+    error(e);
+  }
+}
+async function uploadPdfTextbook(btn) {
+  if (pdfActionPending) return;
+  const file = el("pdfFile").files[0];
+  if (!file) return showToast("请先选择 PDF 教材");
+  if (!el("pdfConsent").checked)
+    return showToast("上传第三方服务前，请勾选明确同意");
+  if (!/\.pdf$/i.test(file.name)) return showToast("PDF 教材模式只接受 .pdf 文件");
+  const maxBytes = Number(serverMode?.pdfMaxBytes) || 100e6;
+  if (file.size > maxBytes)
+    return showToast("PDF 超过 " + Math.round(maxBytes / 1e6) + " MB 限制");
+  pdfActionPending = true;
+  btn.disabled = true;
+  btn.textContent = "正在上传…";
+  el("pdfLiveStatus").textContent = "正在流式上传 PDF，请勿重复提交。";
+  try {
+    const response = await fetch("/api" + endpoint("pdf-documents"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/pdf",
+        "X-File-Name": encodeURIComponent(file.name),
+        "X-PDF-Consent": "aliyun-bailian-knowledge-base-v1",
+      },
+      body: file,
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || "PDF 上传失败");
+    el("pdfFile").value = "";
+    el("pdfConsent").checked = false;
+    showToast("PDF 已接收，阿里云百炼正在解析并建立索引");
+    const state = await refreshPdfView();
+    if (state) schedulePdfPoll(300);
+  } catch (e) {
+    error(e);
+    if (el("pdfLiveStatus")) el("pdfLiveStatus").textContent = e.message;
+  } finally {
+    pdfActionPending = false;
+    if (btn.isConnected) {
+      btn.disabled = false;
+      btn.textContent = "上传并开始索引";
+    }
+  }
+}
+async function retryPdfIndex(documentId, btn) {
+  if (pdfActionPending) return;
+  pdfActionPending = true;
+  btn.disabled = true;
+  try {
+    await request(endpoint("pdf-documents/" + documentId + "/retry"), "POST", {});
+    showToast("已重新开始索引");
+    const state = await refreshPdfView();
+    if (state) schedulePdfPoll(300);
+  } catch (e) {
+    error(e);
+  } finally {
+    pdfActionPending = false;
+    if (btn.isConnected) btn.disabled = false;
+  }
+}
+async function startPdfRebuild(documentId, btn) {
+  if (pdfActionPending) return;
+  const title = el("pdfCourseTitle").value.trim();
+  if (!title) return showToast("请填写新课程版本标题");
+  pdfActionPending = true;
+  btn.disabled = true;
+  try {
+    const job = await request(endpoint("pdf-rebuild"), "POST", { documentId, title });
+    pendingPdfJob = { id: job.id, courseId: activeCourse.id };
+    showToast("重建任务已开始；只有完整生成并校验后才会另存新版本");
+    const state = await refreshPdfView();
+    if (state) schedulePdfPoll(300);
+  } catch (e) {
+    error(e);
+  } finally {
+    pdfActionPending = false;
+    if (btn.isConnected) btn.disabled = false;
+  }
+}
+async function openRebuiltCourse(id) {
+  try {
+    el("workModal").close();
+    await refreshCourseList();
+    await loadSavedCourse(id);
+  } catch (e) {
+    error(e);
+  }
+}
+function openNotes() {
+  dialog(
+    '<h3 class="font-bold mb-3">本单元笔记</h3><textarea id="noteEditor" class="border rounded-xl p-3 w-full text-sm" rows="10">' +
+      escapeHTML(activeCourse.notes?.[appState.activeUnitId] || "") +
+      "</textarea>" +
+      button("保存笔记", "saveNote(this)"),
+  );
+}
+async function saveNote(btn) {
+  btn.disabled = true;
+  try {
+    const text = el("noteEditor").value;
+    await request(endpoint("notes"), "POST", {
+      lesson: appState.activeUnitId,
+      text,
+    });
+    activeCourse.notes ??= {};
+    activeCourse.notes[appState.activeUnitId] = text;
+    showToast("笔记已保存");
+    el("workModal").close();
+  } catch (e) {
+    error(e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+function openReview() {
+  const wrong = (activeCourse.attempts || []).flatMap((a) =>
+    a.results
+      .filter((r) => !r.correct)
+      .map((r) => ({ ...r, title: a.title, created: a.created })),
+  );
+  dialog(
+    '<h3 class="font-bold mb-3">错题记录</h3><div class="max-h-96 overflow-auto text-sm">' +
+      (wrong.length
+        ? wrong
+            .map(
+              (r) =>
+                '<div class="p-3 border-b"><small>' +
+                escapeHTML(r.title) +
+                "</small><p>" +
+                escapeHTML(r.question) +
+                '</p><p class="text-amber-700">你的答案：' +
+                escapeHTML(r.selected) +
+                "</p><p>正确答案：" +
+                escapeHTML(r.answer) +
+                "</p><p>" +
+                escapeHTML(r.explanation) +
+                "</p></div>",
+            )
+            .join("")
+        : "还没有错题，完成练习后会自动记录。") +
+      "</div>",
+  );
+}
+openApiModal = () => {
+  const deepseekText =
+    serverMode?.mode === "live"
+      ? "已读取服务端模型配置：" +
+        serverMode.model +
+        "。生成课程、深入讲解、追问和重生成时调用模型。"
+      : "未配置模型，当前可浏览示范内容。";
+  const pdfText = serverMode?.pdfTextbook === "enabled"
+    ? "PDF 教材模式已启用：阿里云百炼知识库负责解析、索引与证据检索，DeepSeek 依据真实切片生成课程骨架和最终课程。"
+    : "PDF 教材模式未启用：需要配置服务端阿里云 AccessKey、WORKSPACE_ID 与 LLM_API_KEY。";
+  el("serverStatus").textContent = deepseekText + "\n\n" + pdfText + "\n\nAccessKey、模型密钥、业务空间配置和预签名上传地址不会发送至浏览器。";
+  el("serverStatus").classList.add("whitespace-pre-line");
+  el("apiModal").classList.remove("hidden");
+};
+function closeApiModal() {
+  el("apiModal").classList.add("hidden");
+}
+window.addEventListener("DOMContentLoaded", async () => {
+  try {
+    localStorage.removeItem("hyperknow_rea_api");
+    serverMode = await request("/status");
+    el("apiModeLabel").textContent =
+      serverMode.mode === "live"
+        ? "服务端模型 · " + serverMode.model
+        : "未配置模型 · 示范课";
+    await refreshCourseList();
+    await showCourseHome();
+    lucide.createIcons();
+  } catch (e) {
+    error(e);
+  }
+});
+
+exportMarkdown = () => {
+  const l = currentLesson();
+  const blocks = Array.from(el("whiteboardContent").children)
+    .map((x) => x.innerText)
+    .join("\n\n");
+  const text =
+    "# " +
+    l.title +
+    "\n\n" +
+    blocks +
+    "\n\n## 课堂笔记\n" +
+    (activeCourse.notes?.[l.id] || "");
+  const a = document.createElement("a"),
+    url = URL.createObjectURL(
+      new Blob([text], { type: "text/markdown;charset=utf-8" }),
+    );
+  a.href = url;
+  a.download = l.title.replace(/[<>:"/\\|?*]/g, "_") + ".md";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+function setPageView(view) {
+  document.body.dataset.view = view;
+  el("courseHome").hidden = view !== "home";
+  el("courseWorkspace").hidden = view === "home";
+}
+async function showCourseHome() {
+  try {
+    if (pendingRequest) throw Error("请等待当前模型请求完成");
+    if (activeCourse) {
+      await persistStudy();
+      await studyQueue;
+    }
+    stopPlayback();
+    activeCourse = null;
+    setPageView("home");
+    await refreshCourseList();
+    renderHomeCourses();
+  } catch (e) {
+    error(e);
+  }
+}
+function renderHomeCourses() {
+  el("homeCourseCount").textContent = "(" + savedCourses.length + ")";
+  el("homeCourseGrid").innerHTML =
+    savedCourses
+      .map((c, i) => {
+        const total = c.units.flatMap((u) => u.lessons).length * 4;
+        const done = Object.values(c.study || {}).reduce(
+          (n, s) => n + Object.values(s.stages || {}).filter(Boolean).length,
+          0,
+        );
+        const pct = Math.round((done / Math.max(total, 1)) * 100);
+        return (
+          '<button data-open-course="' +
+          c.id +
+          '" class="text-left bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:border-indigo-300 hover:shadow-md transition-all flex flex-col"><div class="h-24 w-full bg-gradient-to-br ' +
+          [
+            "from-indigo-50 to-violet-100",
+            "from-sky-50 to-indigo-100",
+            "from-emerald-50 to-teal-100",
+          ][i % 3] +
+          ' p-5 flex items-center justify-between"><span class="text-3xl text-indigo-500">' +
+          ["∑", "◇", "∫"][i % 3] +
+          '</span><span class="text-xs bg-white/80 rounded-full px-3 py-1 text-slate-600">' +
+          (c.seedKey ? "内置示范课" : "我的课程") +
+          '</span></div><div class="p-5 flex-1 w-full"><h3 class="font-bold text-base text-slate-900 mb-2">' +
+          escapeHTML(c.title) +
+          '</h3><p class="text-xs text-slate-500 mb-5 leading-relaxed">' +
+          c.units.length +
+          " 个单元 · " +
+          (c.description
+            ? escapeHTML(c.description.slice(0, 90))
+            : "讲解、练习与一对一追问") +
+          '</p><div class="h-1 bg-slate-100 rounded-full overflow-hidden"><div class="h-full bg-indigo-500" style="width:' +
+          pct +
+          '%"></div></div><div class="flex justify-between text-xs mt-3"><span class="text-slate-400">学习进度 ' +
+          pct +
+          '%</span><span class="text-indigo-600 font-semibold">' +
+          (done ? "继续学习" : "进入课程") +
+          "</span></div></div></button>"
+        );
+      })
+      .join("") ||
+    '<p class="text-slate-500">还没有课程，在上方创建你的第一门课程。</p>';
+  el("homeCourseGrid")
+    .querySelectorAll("[data-open-course]")
+    .forEach((b) =>
+      b.addEventListener("click", () => loadSavedCourse(b.dataset.openCourse)),
+    );
+}
+async function createFromHome() {
+  const topic = el("homeTopic").value.trim();
+  if (!topic) {
+    showToast("请输入课程主题与学习目标");
+    el("homeTopic").focus();
+    return;
+  }
+  if (pendingRequest) return;
+  const btn = el("homeCreateBtn");
+  btn.disabled = true;
+  btn.textContent = "正在生成…";
+  el("homeCreateStatus").textContent = "正在规划课程、编写讲解和练习，请稍候。";
+  el("topicInput").value = topic;
+  try {
+    await handleCraftCourse();
+    if (activeCourse) {
+      el("homeTopic").value = "";
+      el("homeCreateStatus").textContent = "课程已保存。";
+    } else
+      el("homeCreateStatus").textContent =
+        "未能创建课程，请查看错误提示并重试。";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "生成课程";
+  }
+}
