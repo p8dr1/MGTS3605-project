@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Canvas 作业辅导 · 学习助手</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/canvas-theme.css"><link rel="stylesheet" href="/canvas.css"><script defer src="/canvas-activities.js"></script><script defer src="/canvas-status.js"></script><script defer src="/canvas-upload.js"></script><script defer src="/canvas-ui.js"></script><script defer src="/canvas-updates.js"></script></head>
+<body><header><div class="top"><a href="/">← 学习助手</a><span>上海交通大学 Canvas</span></div></header>
+<main><section class="intro"><div><p class="eyebrow" id="courseCategory">作业与课件</p><h1 id="courseHeading">作业辅导</h1><p id="courseSubtitle">选一道作业，找到它用到的讲义，再开始第一步。</p></div><div class="courseActions"><div class="updateControls" id="updateControls" hidden><button type="button" class="quiet" id="checkUpdates">检查更新</button><button type="button" id="updateBubble" aria-haspopup="dialog" aria-controls="updateDetails" hidden></button></div><button type="button" class="quiet" id="manualUpload" aria-haspopup="dialog" hidden>手动上传</button><a id="calendarLink" class="calendarLink" href="/calendar.html">学习日历</a></div></section>
+<p class="updateStatus" id="updateStatus" role="status" aria-live="polite" hidden></p>
+<p id="notice" role="status" aria-live="polite"></p><section class="card" id="picker" hidden><label for="assignment">选择作业</label><select id="assignment" disabled><option>正在读取作业…</option></select></section>
+<section id="detail" hidden><div class="card"><div class="row"><h2 id="title"></h2><a id="original" target="_blank" rel="noreferrer">Canvas 作业原文 ↗</a></div><p id="meta"></p><h3>作业要求</h3><ol id="summary"></ol><section id="contentSection" aria-labelledby="contentHeading" hidden><h3 id="contentHeading">作业内容</h3><ol id="questionOverviews"></ol></section><section id="deliverablesSection" aria-labelledby="deliverablesHeading" hidden><h3 id="deliverablesHeading">交什么</h3><div id="deliverables"></div></section><details id="coverage"><summary>本次读取的资料</summary><ul id="docs"></ul></details><p id="warning"></p></div>
+<div class="card"><h2>按题找知识点</h2><label>题目<select id="question"></select></label><p id="requirement"></p><small id="qsource"></small><div id="points"></div><button id="hint">开始第一步</button> <button class="quiet" id="coach" hidden>用已配置模型细化提示</button><small id="sharing" hidden>启用后将本题要求和引用片段发送给当前模型。</small><ol id="hints" aria-live="polite"></ol><div id="lastTurn" hidden><strong>刚才的原页追问</strong><p id="lastQuestion"></p><p id="lastAnswer"></p></div></div>
+<section class="card" aria-labelledby="checkHeading"><h2 id="checkHeading">提交前自查</h2>
+<p>选一份准备提交的文件，按老师的原文检查命名、必交文件和结果表。文件仅在本机检查。</p>
+<div id="trialFiles" hidden><a href="/selfcheck-examples/草稿.zip" download>下载漏项练习包</a> · <a href="/selfcheck-examples/林同学-12345678.zip" download>下载填齐练习包</a></div>
+<label for="submission">选择待检查文件</label><input type="file" id="submission">
+<p id="checkStatus" role="status" aria-live="polite"></p><div id="checkItems"></div></section></section>
+<section class="card" id="canvasLessons" hidden aria-labelledby="courseLessonsTitle">
+<div class="row"><h2 id="courseLessonsTitle">选择一课开始学习</h2><small id="lessonCount" role="status"></small></div>
+<div id="lessonList"></div></section>
+<section class="card" id="importedMaterials" hidden><details><summary id="importedFileCount">已导入课件</summary><ul id="importedFileList"></ul></details></section>
+<section class="card" id="library"><h2>打开作业</h2><div id="saved"></div><button class="quiet" id="demo">查看自编示例</button></section>
+</main>
+<dialog id="uploadDialog" aria-labelledby="uploadHeading"><div class="row"><h2 id="uploadHeading">手动上传</h2><button type="button" class="quiet" id="uploadClose">关闭</button></div>
+<form id="uploadForm"><label for="uploadFiles">选择本地文件</label><input type="file" id="uploadFiles" multiple required accept=".pdf,.docx,.pptx,.txt,.md,.ipynb,.zip">
+<small>支持 PDF、Word（.docx）、PPT（.pptx）、文本、Notebook 和作业 ZIP，每份最多 64 MB。同名文件会更新本地版本。</small>
+<label for="uploadRole">文件用途</label><select id="uploadRole"><option value="auto">自动识别作业或课件</option><option value="assignment">作为作业</option><option value="material">作为课件</option></select>
+<div class="uploadActions"><small>文件保存在本机课程中。</small><button id="uploadSubmit" type="submit">上传并识别</button></div></form>
+<ul id="uploadResults" aria-live="polite"></ul></dialog>
+<dialog id="updateDetails" aria-labelledby="updateTitle"><div class="row"><h2 id="updateTitle">课程更新</h2><button type="button" class="quiet" id="closeUpdates" autofocus>关闭</button></div>
+<p id="updateContext"></p><ol id="updateList"></ol>
+<p id="replacementHint" hidden>将重新整理所选课件的课次和作业引用。内容变更的课次会重新开始记录学习进度。</p>
+<p id="updateFeedback" role="status"></p>
+<div class="updateFooter"><button type="button" class="quiet" id="readUpdates">标为已读</button><button type="button" id="addUpdateFiles" disabled hidden>加入本课</button></div></dialog>
+<dialog id="source" aria-labelledby="sourceTitle">
+  <div class="row"><h2 id="sourceTitle">课件出处</h2><button class="quiet" id="close">关闭</button></div>
+  <p id="sourceLabel"></p>
+  <div class="sourceLayout">
+    <div class="sheet">
+      <img id="pagePreview" hidden alt="当前引用的课件原页">
+      <p id="previewStatus" role="status"></p>
+      <p class="quote" id="pageQuote"></p>
+      <details id="sourceText"><summary>查看本页文字</summary><pre id="pageText"></pre></details>
+      <a id="originalPage" target="_blank" rel="noreferrer">打开完整 PDF ↗</a>
+    </div>
+    <section class="ask" aria-labelledby="askHeading">
+      <h3 id="askHeading">对着这页提问</h3><p id="askAnchor"></p>
+      <label for="pagePrompt">你的问题</label><textarea id="pagePrompt" rows="2" maxlength="500" placeholder="这一步为什么？"></textarea>
+      <small id="askPrivacy"></small><div class="askActions"><button id="mic">语音追问</button><button class="quiet" id="askSend">发送问题</button></div>
+      <p id="askStatus" role="status" aria-live="polite"></p><div id="askTurns" aria-live="polite"></div>
+      <button id="backToHint" class="quiet">回到本题</button>
+    </section>
+  </div>
+</dialog></body></html>

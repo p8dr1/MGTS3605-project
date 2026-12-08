@@ -1,3 +1,5 @@
+import { createUpdateTracker } from "./canvas/updates.mjs";
+import { canvasRoutes } from "./canvas/routes.mjs";
 import { reaAction } from "./rea.mjs";
 import { createPdfWorkflow } from "./bailian-pdf.mjs";
 import {
@@ -347,6 +349,7 @@ async function llm(messages, json = false, model = config.model) {
   if (!config.key) throw new Error("请先在 .env 中填写 LLM_API_KEY 并重启服务");
   const r = await fetch(config.base + "/chat/completions", {
     method: "POST",
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + config.key,
@@ -423,10 +426,61 @@ const mime = {
   ".ttf": "font/ttf",
   ".svg": "image/svg+xml",
 };
+// An existing imported course carries the old workspace into its first binding state.
+db.exec(`CREATE TABLE IF NOT EXISTS canvas_binding (
+  id INTEGER PRIMARY KEY CHECK(id=1), bound INTEGER NOT NULL CHECK(bound IN (0,1))
+);
+INSERT OR IGNORE INTO canvas_binding(id,bound)
+  SELECT 1, EXISTS(SELECT 1 FROM courses WHERE id GLOB 'canvas-[0-9]*');`);
+if (!db.prepare("PRAGMA table_info(canvas_binding)").all().some(column => column.name === "credential_id"))
+  db.exec("ALTER TABLE canvas_binding ADD COLUMN credential_id TEXT");
+const readBinding = db.prepare("SELECT bound, credential_id FROM canvas_binding WHERE id=1");
+const reserveCredential = db.prepare("UPDATE canvas_binding SET credential_id=COALESCE(credential_id,?) WHERE id=1 RETURNING credential_id");
+const writeBinding = db.prepare("UPDATE canvas_binding SET bound=? WHERE id=1");
+const binding = {
+  isBound: () => Boolean(readBinding.get().bound),
+  slot: () => readBinding.get().credential_id,
+  reserveSlot: () => reserveCredential.get(randomUUID()).credential_id,
+  setBound: value => writeBinding.run(value ? 1 : 0)
+};
+const updateTracker = createUpdateTracker(db);
+function saveCanvasCourse(canvas, generated, snapshot, work, localChange=false, readEvents=[]) {
+  const id = "canvas-" + canvas.id;
+  const previous = db.prepare("SELECT body FROM courses WHERE id=?").get(id);
+  const course = previous ? JSON.parse(previous.body) : {
+    id, created: new Date().toISOString(), units: [], notes: {}, progress: {}
+  };
+  const legacyFiles = course.canvas?.files || [];
+  const previousKeys = new Map(course.units.map(unit => [unit.id, unit.sourceKey]));
+  const valid = new Set(generated.units.filter(unit => previousKeys.get(unit.id) === unit.sourceKey).map(unit => unit.id));
+  for (const field of ["study","progress","conversations"]) {
+    course[field] = Object.fromEntries(Object.entries(course[field] || {}).filter(([id]) => valid.has(id)));
+  }
+  course.attempts = (course.attempts || []).filter(attempt => valid.has(attempt.lesson));
+  if (!valid.has(course.lastLesson)) delete course.lastLesson;
+  Object.assign(course, {title: canvas.name, canvas, units: generated.units, defaultUnitId:generated.units[0]?.id,
+    canvasLearning: {version:1, unavailable:generated.unavailable}});
+  db.exec("BEGIN");
+  try {
+    save(course);
+    if (snapshot) updateTracker.record(id, snapshot, legacyFiles.filter(f=>f.origin!=="local"), work);
+    else if(localChange)updateTracker.setLocalWork(id,work,legacyFiles.filter(f=>f.origin!=="local"));
+    if (readEvents.length) updateTracker.acknowledge(id,readEvents);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return course;
+}
+const handleCanvas = canvasRoutes({data, llm, saveCanvasCourse, binding, updateTracker, getCourse:get, configured: () => Boolean(config.key), body, send});
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost"),
       parts = url.pathname.split("/").filter(Boolean);
+    if (parts[0] === "api" && parts[1] === "canvas") {
+      return await handleCanvas(req, res, url, server.address().port);
+    }
     if (parts[0] === "api") {
       if (!["GET", "HEAD"].includes(req.method)) {
         const origin = req.headers.origin;
@@ -609,7 +663,15 @@ const server = http.createServer(async (req, res) => {
           db
             .prepare("SELECT body FROM courses ORDER BY created DESC")
             .all()
-            .map((x) => JSON.parse(x.body)),
+            .map(x => {
+              const c = JSON.parse(x.body);
+              if (url.searchParams.get("view") !== "cards") return c;
+              const {id,title,description,seedKey,created,version,versionOf} = c;
+              return {id,title,description,seedKey,created,version,versionOf, unitCount:c.units.length,
+                lessonCount:c.units.reduce((sum,u) => sum + u.lessons.length, 0),
+                completedStages:Object.values(c.study || {}).reduce((sum,state) => sum + Object.values(state.stages || {}).filter(Boolean).length, 0),
+                canvas:c.canvas ? {id:c.canvas.id,fileCount:c.canvas.files.length} : null};
+            }),
         );
       }
       if (parts[1] === "courses" && parts[2]) {
@@ -861,7 +923,7 @@ const server = http.createServer(async (req, res) => {
     });
     fs.createReadStream(file).pipe(res);
   } catch (e) {
-    send(res, e.status || 400, { error: e.message || "请求失败" });
+    send(res, e.status || 400, { error: e.message || "请求失败", ...(e.code === "CANVAS_UNBOUND" ? {code:e.code} : {}) });
   }
 });
 server.listen(Number(process.env.PORT || 8788), "127.0.0.1", () =>
