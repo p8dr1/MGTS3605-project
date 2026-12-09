@@ -1,6 +1,6 @@
 // Isolated desktop install. Only the upstream HTTPS transport is replaced.
 import assert from "node:assert/strict";
-import {execFileSync, spawn} from "node:child_process";
+import {execFileSync, spawn, spawnSync} from "node:child_process";
 import {once} from "node:events";
 import {cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -50,6 +50,26 @@ async function api(route, body, expected=200) {
   assert(!JSON.stringify(result).includes(token));
   return result;
 }
+async function checkFixtureCredential(expected) {
+  const cache = path.join(env.LOCALAPPDATA,"HyperKnow","runtime");
+  const runtime = (await readdir(cache)).find(name=>/^[a-f0-9]{64}$/.test(name));
+  assert(runtime);
+  const db = new DatabaseSync(path.join(data,"app.sqlite"),{readOnly:true});
+  const {credential_id} = db.prepare("SELECT credential_id FROM canvas_binding WHERE id=1").get();
+  db.close();
+  assert(credential_id);
+  const probe = spawnSync(path.join(cache,runtime,"python.exe"),
+    ["-X","utf8",path.join(app,"tools/canvas/canvas.py"),"profile"],
+    {env:{...env,HYPERKNOW_CANVAS_SLOT:credential_id},encoding:"utf8",timeout:15000});
+  assert.ifError(probe.error);
+  if (expected) {
+    assert.equal(probe.status,0,probe.stderr);
+    assert.equal(JSON.parse(probe.stdout).id,11);
+  } else {
+    assert.equal(probe.status,1);
+    assert.match(probe.stderr,/当前 Windows 用户未保存该 Canvas 凭据/);
+  }
+}
 try {
   await mkdir(data);
   for (const file of await readdir(root)) {
@@ -72,9 +92,11 @@ try {
   assert(!wrong.ok);
   assert.match((await wrong.json()).error,/401/);
   assert.equal((await api("canvas/binding")).bound,false);
+  await checkFixtureCredential(false);
   assert.equal((await api("canvas/connect",{token})).courses[0].name,"统计学测试课");
   await stop();
   await start();
+  await checkFixtureCredential(true);
   assert.equal((await api("canvas/courses"))[0].id,"42");
   assert.equal((await api("canvas/course-files/42")).files[0].name,"抽样 讲义.pdf");
   const imported = await api("canvas/import-course",{courseId:"42",selectedFileIds:["7"]});
@@ -93,11 +115,7 @@ try {
   await start();
   assert.equal((await api("canvas/courses",undefined,409)).code,"CANVAS_UNBOUND");
   assert((await api("courses")).some(course=>course.id===imported.id));
-  const db = new DatabaseSync(path.join(data,"app.sqlite"),{readOnly:true});
-  const {credential_id} = db.prepare("SELECT credential_id FROM canvas_binding WHERE id=1").get();
-  db.close();
-  const probe = execFileSync(path.join(system,"cmdkey.exe"),["/list:HyperKnow/SJTUCanvas/"+credential_id]);
-  assert(!probe.toString().includes(credential_id), "Credential still present after disconnect");
+  await checkFixtureCredential(false);
   console.log("Passed: portable binding, persisted credential, Chinese paths, PDF import, lesson, source page, preview and disconnect.");
 } finally {
   await stop();
