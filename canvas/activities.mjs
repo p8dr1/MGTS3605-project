@@ -1,3 +1,4 @@
+import {canvasPython, utf8Args} from "./python.mjs";
 import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -6,10 +7,10 @@ import { existsSync } from "node:fs";
 import { tutor } from "./tutor.mjs";
 
 const script = name => fileURLToPath(new URL(name, import.meta.url));
-const python = () => process.env.CANVAS_PYTHON || "python3";
+
 export function pythonOutput(interpreter, args, input, {limit=5e6, timeout=60000}={}) {
   return new Promise((resolve,reject)=>{
-    const child=execFile(interpreter,args,{encoding:"buffer",timeout,maxBuffer:limit},(error,stdout,stderr)=>{
+    const child=execFile(interpreter,[...utf8Args,...args],{windowsHide:true,encoding:"buffer",timeout,maxBuffer:limit},(error,stdout,stderr)=>{
       if(error) reject(new Error(stderr.toString().trim().split("\n").at(-1) || "本机处理超时或依赖尚未配置。"));
       else resolve(stdout);
     });
@@ -26,11 +27,11 @@ export async function inspectSubmission(req, context, name) {
     let size=0;
     for await(const chunk of req){size+=chunk.length;if(size>cap) throw new Error("文件超过 128 MB。");yield chunk;}
   }
-  const out=await pythonOutput(python(),["-B",script("preflight.py")],Readable.from(contents()));
+  const out=await pythonOutput(await canvasPython(),["-B",script("preflight.py")],Readable.from(contents()));
   return JSON.parse(out);
 }
 export async function media(op,payload){
-  const interpreter=op==="transcribe"?(process.env.CANVAS_VOICE_PYTHON || (existsSync("/opt/anaconda3/bin/python3")?"/opt/anaconda3/bin/python3":python())):python();
+  const interpreter=op==="transcribe"?(process.env.CANVAS_VOICE_PYTHON || (existsSync("/opt/anaconda3/bin/python3")?"/opt/anaconda3/bin/python3":await canvasPython())):await canvasPython();
   const buffer=await pythonOutput(interpreter,["-B",script("media.py"),op],Readable.from([JSON.stringify(payload)]),{limit:12e6,timeout:75000});
   return op==="transcribe"?JSON.parse(buffer):buffer;
 }

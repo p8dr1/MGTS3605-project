@@ -1,6 +1,8 @@
 HyperKnow REA — 持续学习研究、事实级证据与阿里云百炼 PDF 教材补丁
 
-安装：
+Windows x64 测试交大 Canvas：完整解压项目 ZIP，双击 start.bat，打开「从Canvas导入」，粘贴本人交大 Canvas 令牌，验证后选择课程和课件。运行包已内置，绑定和导入无需安装 Python、运行 npm install 或配置大模型密钥。
+
+原补丁或自行配置研究功能：
 1. 备份原 hyperknow 文件夹，尤其是 .env 和 data。
 2. 将补丁 hyperknow 目录内的全部文件复制到原项目同名目录并覆盖。
 3. 在项目目录运行 npm install。需要 Node.js 22.13+。

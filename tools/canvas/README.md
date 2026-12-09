@@ -1,6 +1,6 @@
 # 交大 Canvas 本机只读接入
 
-个人使用。仅通过 GET 访问 `https://oc.sjtu.edu.cn` 的指定 Canvas API，不依赖 Safari 登录状态，不运行后台同步。令牌保存于 macOS 钥匙串 `local.codex.sjtu-canvas` / `oc.sjtu.edu.cn`，显式关闭钥匙串项的 iCloud 同步；不写入代码、配置、日志或聊天。查询结果会作为工具输出进入 Codex 对话。
+个人使用。仅通过 GET 访问 `https://oc.sjtu.edu.cn` 的指定 Canvas API，不依赖 Safari 登录状态，不运行后台同步。学习助手弹窗会把凭据保存在当前用户的 Windows 凭据管理器或 macOS 钥匙串。下文的独立 macOS 命令行令牌保存于 macOS 钥匙串 `local.codex.sjtu-canvas` / `oc.sjtu.edu.cn`，显式关闭钥匙串项的 iCloud 同步；不写入代码、配置、日志或聊天。查询结果会作为工具输出进入 Codex 对话。
 
 ## 首次接入（用户亲自操作）
 

@@ -1,9 +1,15 @@
 """Read a page preview or process one local voice turn."""
 import json
 import sys
+import os
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from voice_backend import synthesize, transcribe
 
 def preview(data):
+    if os.name == "nt":
+        from windows_pdf import preview_page
+        return preview_page(data["path"], int(data["page"]))
     import fitz
     with fitz.open(data["path"]) as doc:
         page=doc[int(data["page"])-1]

@@ -1,3 +1,4 @@
+import {canvasPython, utf8Args} from "./python.mjs";
 import {receiveFile} from "./upload.mjs";
 import {inspectSubmission, media, serveBytes, pageAnswer} from "./activities.mjs";
 import {execFile} from "node:child_process";
@@ -61,16 +62,22 @@ export function canvasRoutes({data, llm, configured, body, send, saveCanvasCours
     const out=await res.json();
     return structured ? JSON.parse(out.message.content) : out.message.content;
   } : llm;
-  const bridge = (operation,payload,slot=null) => new Promise((resolve,reject)=>{
-    const child = execFile(process.env.CANVAS_PYTHON || "python3",[path.join(assets,"source.py"),operation],{
-      env:{...process.env,DATA_DIR:path.resolve(data),HYPERKNOW_CANVAS_SLOT:slot || ""},timeout:["import-course","append-files"].includes(operation)?1800000:["prepare","lessons","updates","local-work"].includes(operation)?600000:125000,maxBuffer:operation==="lessons"?64*1024**2:5e6
-    },(err,stdout,stderr)=>{
-      if(err) return reject(new Error(stderr.trim().split("\n").at(-1) || "Canvas 请求超时或本机客户端不可用。"));
-      try { resolve(JSON.parse(stdout)); } catch {reject(new Error("本机客户端返回格式错误。"));}
+  const bridge = async (operation,payload,slot=null) => {
+    const interpreter = await canvasPython();
+    return new Promise((resolve,reject)=>{
+      const child = execFile(interpreter,[...utf8Args,path.join(assets,"source.py"),operation],{
+        windowsHide:true,
+        env:{...process.env,DATA_DIR:path.resolve(data),HYPERKNOW_CANVAS_SLOT:slot || ""},timeout:["import-course","append-files"].includes(operation)?1800000:["prepare","lessons","updates","local-work"].includes(operation)?600000:125000,maxBuffer:operation==="lessons"?64*1024**2:5e6
+      },(err,stdout,stderr)=>{
+        if(err) return reject(new Error(stderr.trim().split("\n").at(-1) || (err.code === "ENOENT"
+          ? "找不到 Canvas 解释器，请检查运行包或 CANVAS_PYTHON 设置。"
+          : err.killed ? "读取交大 Canvas 超时，请检查网络后重试。" : "本机 Canvas 客户端启动失败。")));
+        try { resolve(JSON.parse(stdout)); } catch {reject(new Error("本机客户端返回格式错误。"));}
+      });
+      child.stdin.on("error",()=>{});
+      child.stdin.end(JSON.stringify(payload));
     });
-    child.stdin.on("error",()=>{});
-    child.stdin.end(JSON.stringify(payload));
-  });
+  };
   let liveRequests = 0;
   let changingBinding = false;
   async function readCanvas(operation, payload) {

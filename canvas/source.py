@@ -17,8 +17,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 APP = Path(__file__).resolve().parents[1]
-WORKSPACE_CLIENT = APP.parents[1] / "tools/canvas/canvas.py"
+WORKSPACE_CLIENT = APP.parent.parent / "tools/canvas/canvas.py"
 BUNDLED_CLIENT = APP / "tools/canvas/canvas.py"
 CLIENT = (BUNDLED_CLIENT if os.environ.get("HYPERKNOW_CANVAS_SLOT") else
           Path(os.environ.get("SJTU_CANVAS_CLIENT", WORKSPACE_CLIENT if WORKSPACE_CLIENT.is_file() else BUNDLED_CLIENT)))
@@ -32,8 +33,12 @@ DOC_TYPES = {".pdf", ".pptx", ".docx", ".ipynb", ".md", ".txt"}
 def query(*args):
     if not CLIENT.is_file():
         raise ValueError("未找到交大只读客户端。请指定 SJTU_CANVAS_CLIENT。")
-    result = subprocess.run([sys.executable, str(CLIENT), *map(str, args)], capture_output=True, timeout=115)
+    utf8_args = ["-X", "utf8"] if os.name == "nt" else []
+    result = subprocess.run([sys.executable, *utf8_args, str(CLIENT), *map(str, args)], capture_output=True, timeout=115)
     if result.returncode:
+        reason = result.stderr.decode("utf-8", errors="replace").strip()
+        if re.fullmatch(r"Canvas HTTP (401|403)：[^\n]{1,60}|当前 Windows 用户未保存该 Canvas 凭据，请重新连接。|无法访问当前用户的 Windows 凭据管理器（系统错误 [0-9]+）。", reason):
+            raise ValueError(reason)
         raise ValueError("交大只读查询失败。请检查校园网络和本机 Canvas 客户端的连接状态。")
     return json.loads(result.stdout)
 
@@ -174,6 +179,10 @@ def read_member(z, info, limit=10 * 1024**2):
 
 def extract(source, suffix):
     if suffix == ".pdf":
+        if os.name == "nt":
+            from windows_pdf import pages
+            yield from pages(source)
+            return
         import fitz
         data = {"stream": source.getvalue(), "filetype": "pdf"} if isinstance(source, io.BytesIO) else {"filename": str(source)}
         with fitz.open(**data) as doc:

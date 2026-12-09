@@ -1,6 +1,6 @@
 # HyperKnow REA：DeepSeek 联网搜索、持续学习研究与百炼 PDF 教材补丁
 
-交大 Canvas 课程导入、课件更新和学习日历已接入课程首页。macOS 绑定与组内测试步骤见[Canvas 使用说明](canvas/README.md)。
+交大 Canvas 课程导入、课件更新和学习日历已接入课程首页。Windows x64 完整解压后双击 `start.bat` 即可连接，无需安装 Python。两种平台的绑定与组内测试步骤见[Canvas 使用说明](canvas/README.md)。
 
 此补丁把 Search Agent 从“建课前搜索一次”扩展为贯穿建课与学习的证据基础设施，同时保留原有 PDF 教材链路：
 

@@ -15,6 +15,10 @@ import urllib.request
 
 BASE = "https://oc.sjtu.edu.cn"
 HERE = pathlib.Path(__file__).resolve().parent
+if os.name == "nt":
+    sys.path.insert(0, str(HERE))
+    from wincred import credential
+
 HELPER = HERE / ".keychain"
 ALLOWED = re.compile(r"/api/v1/(users/self/profile|courses|courses/[0-9]+/(files|folders|modules|discussion_topics|assignments)|courses/[0-9]+/files/[0-9]+|courses/[0-9]+/modules/[0-9]+/items|announcements)$")
 
@@ -85,6 +89,8 @@ def app_keychain(action, value=None):
     slot = os.environ.get("HYPERKNOW_CANVAS_SLOT", "")
     if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", slot):
         raise RuntimeError("学习助手的本机凭证位置无效。")
+    if os.name == "nt":
+        return credential(action, slot, value)
     build_helper()
     result = subprocess.run([str(HELPER), action, slot], input=value, capture_output=True)
     if result.returncode:
@@ -95,6 +101,8 @@ def app_keychain(action, value=None):
 def token_from_keychain():
     if os.environ.get("HYPERKNOW_CANVAS_SLOT"):
         return app_keychain("read").decode()
+    if os.name == "nt":
+        return credential("read", "cli").decode()
     build_helper()
     proc = subprocess.run([str(HELPER), "read"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if proc.returncode:
@@ -123,8 +131,11 @@ def main():
     if args.command == "setup":
         if not sys.stdin.isatty():
             raise RuntimeError("setup 必须由用户在交互终端运行；不接受命令行、文件或管道提供令牌。")
-        build_helper()
-        print("将令牌保存到本机 macOS 钥匙串（不启用 iCloud 同步）。")
+        if os.name == "nt":
+            print("将令牌保存到当前用户的 Windows 凭据管理器。")
+        else:
+            build_helper()
+            print("将令牌保存到本机 macOS 钥匙串（不启用 iCloud 同步）。")
         print("先向 https://oc.sjtu.edu.cn 验证身份；此工具仅发送 GET 请求。")
         if input("确认保存并用于以后的 Canvas 查询？输入 yes：").strip() != "yes":
             print("已取消，未读取或保存令牌。")
@@ -135,9 +146,12 @@ def main():
         profile, _ = request(BASE + "/api/v1/users/self/profile", token)
         if not isinstance(profile, dict) or not profile.get("id"):
             raise RuntimeError("身份验证返回异常，未保存令牌。")
-        proc = subprocess.run([str(HELPER), "save"], input=token.encode(), capture_output=True)
-        if proc.returncode:
-            raise RuntimeError("钥匙串保存失败；未写入明文文件。")
+        if os.name == "nt":
+            credential("save", "cli", token.encode())
+        else:
+            proc = subprocess.run([str(HELPER), "save"], input=token.encode(), capture_output=True)
+            if proc.returncode:
+                raise RuntimeError("钥匙串保存失败；未写入明文文件。")
         print(json.dumps({"configured": True, "user_id": profile["id"], "name": profile.get("name")}, ensure_ascii=False))
         return
     token = token_from_keychain()
@@ -176,7 +190,10 @@ def main():
                         size += len(chunk)
             if size != info["size"]:
                 raise RuntimeError("下载字节数与 Canvas 元数据不符，未保存目标文件。")
-            os.link(temporary, target)  # Atomic publish; fails if destination appeared meanwhile.
+            if os.name == "nt":
+                os.rename(temporary, target)  # Fails if the target already exists on Windows.
+            else:
+                os.link(temporary, target)
             print(json.dumps({"path": str(target), "bytes": size, "source_name": info["display_name"]}, ensure_ascii=False))
         except (urllib.error.URLError, TimeoutError):
             raise RuntimeError("课件下载失败或遇到重定向；未输出带凭据的下载地址。") from None
