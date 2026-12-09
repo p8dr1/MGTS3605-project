@@ -589,6 +589,7 @@ async function showStage(stage, count = 0) {
   }[stage];
   syncView();
   if (isQuiz) {
+    if (stage === "practice") practiceDocumentCache.delete(activeCourse.id);
     renderQuiz();
     return;
   }
@@ -746,6 +747,115 @@ handleInterruptSubmit = async (e) => {
     pendingRequest = false;
   }
 };
+const practiceDocumentCache = new Map();
+let practiceDocumentLoading = "";
+function practiceControls() {
+  const docs = practiceDocumentCache.get(activeCourse.id);
+  if (!docs) {
+    const courseId = activeCourse.id;
+    if (practiceDocumentLoading !== courseId) {
+      practiceDocumentLoading = courseId;
+      request(endpoint("pdf-documents")).then((items) => {
+        practiceDocumentCache.set(courseId, items.filter((doc) => doc.canRebuild));
+        if (activeCourse?.id === courseId && appState.activeStage === "practice" && el("practiceDocuments"))
+          el("practiceDocuments").outerHTML = practiceControls();
+      }).catch((e) => {
+        if (el("practiceDocuments")) el("practiceDocuments").textContent = e.message;
+      }).finally(() => { if (practiceDocumentLoading === courseId) practiceDocumentLoading = ""; });
+    }
+    return '<div id="practiceDocuments" class="practice-controls">正在读取可用课件…</div>';
+  }
+  return '<section class="practice-controls"><label for="practiceDocument">选择该讲课件</label><select id="practiceDocument" class="practice-select" ' + (!docs.length ? "disabled" : "") + '>' +
+    (docs.length ? docs.map((doc) => '<option value="' + escapeHTML(doc.id) + '" ' + (currentLesson().practice?.documentId === doc.id ? "selected" : "") + '>' + escapeHTML(doc.name) + '</option>').join("") : '<option>暂无已索引课件</option>') +
+    '</select><button type="button" class="pdf-action pdf-rebuild-primary practice-generate" onclick="generateLessonPractice(this)" ' + (!docs.length ? "disabled" : "") + '>生成本讲10题（8选择＋2解答）</button><p class="text-xs text-slate-500 mt-2">仅依据所选课件检索出题；解答题对照参考答案自评，不进行 AI 自动评分。' + (!docs.length ? '请先在「课程资料」上传并完成 PDF 索引。' : '') + '</p></section>';
+}
+async function generateLessonPractice(btn) {
+  if (pendingRequest) return;
+  const documentId = el("practiceDocument")?.value;
+  if (!documentId) return showToast("请选择该讲课件");
+  if (currentLesson().practice && !confirm("重新生成会替换本讲当前练习，历史作答保留。确定继续？")) return;
+  const courseId = activeCourse.id, lessonId = currentLesson().id;
+  pendingRequest = true;
+  btn.disabled = true;
+  btn.textContent = "正在检索课件并生成10题…";
+  try {
+    await request(endpoint("practice"), "POST", { lesson: lessonId, documentId });
+    const latest = await request("/courses/" + courseId);
+    if (activeCourse?.id === courseId) {
+      activeCourse = latest;
+      if (currentLesson().id === lessonId && appState.activeStage === "practice") renderQuiz();
+    }
+    showToast("本讲10题已生成，请核对题目与课件出处");
+  } catch (e) { error(e); }
+  finally {
+    pendingRequest = false;
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = "生成本讲10题（8选择＋2解答）"; }
+  }
+}
+function practiceSourcesHtml(question, practice) {
+  return '<details class="practice-source"><summary>课件出处 · ' + (question.origin === "original" ? "课件原题" : "依据课件改编") + '</summary>' + question.sourceIds.map((id) => {
+    const source = practice.sources.find((s) => s.id === id);
+    return source ? '<p><strong>' + escapeHTML(source.id + " · " + source.fileName + " · " + (source.pageNumber ? "第" + source.pageNumber + "页" : "页码未返回")) + '</strong></p><p class="whitespace-pre-wrap">' + escapeHTML(source.text) + '</p>' : "";
+  }).join("") + '</details>';
+}
+function latestPracticeAttempt(practice) {
+  return [...(activeCourse.attempts || [])].reverse().find((a) => a.lesson === currentLesson().id && a.practiceId === practice.id);
+}
+function renderLessonPractice(practice, controls) {
+  const attempt = latestPracticeAttempt(practice);
+  quizAnswers = attempt ? attempt.results.map((r) => r.type === "choice" ? r.selectedIndex : r.selected) : [];
+  el("quizBody").innerHTML = controls + '<p class="text-xs text-slate-500 my-3">课件：' + escapeHTML(practice.documentName) + ' · 完整10题 · 引用来自实际检索，内容仍需对照课件核验。</p>' + practice.questions.map((q, i) =>
+    '<article class="practice-question"><h4>' + (i + 1) + '. ' + escapeHTML(q.question) + '</h4>' +
+    (q.type === "choice" ? q.options.map((o, j) => '<button type="button" class="quiz-opt-' + i + ' practice-option ' + (quizAnswers[i] === j ? 'border-indigo-500 bg-indigo-50' : '') + '" onclick="chooseAnswer(' + i + ',' + j + ',this)">' + String.fromCharCode(65 + j) + '. ' + escapeHTML(o) + '</button>').join("") : '<label for="practiceWritten' + i + '" class="text-xs">你的解答</label><textarea id="practiceWritten' + i + '" class="practice-written" maxlength="10000" rows="5" placeholder="写出推理过程与结论">' + escapeHTML(typeof quizAnswers[i] === "string" ? quizAnswers[i] : "") + '</textarea>') + practiceSourcesHtml(q, practice) + '</article>'
+  ).join("") + button("提交并查看详细解答", "submitLessonPractice(this)") + '<div id="practiceResult" class="mt-3"></div>';
+  if (attempt) renderLessonPracticeResult(attempt, practice);
+  renderMathInContainer(el("quizBody"));
+}
+function renderLessonPracticeResult(attempt, practice) {
+  el("practiceResult").innerHTML = '<h4>选择题答对 ' + attempt.choiceCorrect + '/8</h4><p class="text-xs">解答题未自动评分，请逐项对照参考答案自评。</p>' + attempt.results.map((r, i) =>
+    '<section class="practice-answer"><h4>' + (i + 1) + '. ' + escapeHTML(r.question) + '</h4>' +
+    (r.type === "choice" ? '<p>' + (r.correct ? '✓ 正确' : '需要复习') + ' · 正确答案：' + escapeHTML(r.answer) + '</p>' : '<p class="whitespace-pre-wrap"><strong>参考答案：</strong>' + escapeHTML(r.referenceAnswer) + '</p>') +
+    '<p class="whitespace-pre-wrap"><strong>详细解析：</strong>' + escapeHTML(r.explanation) + '</p>' +
+    (r.type === "written" ? '<fieldset><legend>对照要点自评（不是自动评分）</legend>' + r.rubric.map((point, j) => '<label class="practice-rubric">' + escapeHTML(point) + '<select data-practice-assessment="' + i + '" data-point="' + j + '"><option value="">请选择</option><option value="met" ' + (r.selfAssessment?.[j] === "met" ? 'selected' : '') + '>已掌握</option><option value="review" ' + (r.selfAssessment?.[j] === "review" ? 'selected' : '') + '>需要复习</option></select></label>').join("") + '</fieldset>' : '') + '</section>'
+  ).join("") + '<button type="button" class="pdf-action practice-save-assessment" onclick="savePracticeAssessment(this)">保存解答题自评</button><p class="text-xs">' + (attempt.completed ? '本次练习已完成自评。' : '两道解答题逐项自评后，本讲练习才标记完成。') + '</p>';
+  renderMathInContainer(el("practiceResult"));
+}
+async function submitLessonPractice(btn) {
+  const p = currentLesson().practice;
+  const courseId = activeCourse.id, lessonId = currentLesson().id;
+  const answers = p.questions.map((q, i) => q.type === "choice" ? quizAnswers[i] : el("practiceWritten" + i).value);
+  btn.disabled = true;
+  try {
+    const x = await request(endpoint("attempt"), "POST", { lesson: lessonId, stage: "practice", practiceId: p.id, answers });
+    if (activeCourse?.id !== courseId) return;
+    activeCourse.attempts ??= [];
+    activeCourse.attempts.push(x);
+    activeCourse.study ??= {};
+    activeCourse.study[lessonId] = x.study;
+    if (currentLesson().id === lessonId && appState.activeStage === "practice" && currentLesson().practice?.id === p.id)
+      renderLessonPracticeResult(x, p);
+    syncView();
+  } catch (e) { error(e); }
+  finally { btn.disabled = false; }
+}
+async function savePracticeAssessment(btn) {
+  const p = currentLesson().practice, attempt = latestPracticeAttempt(p);
+  const courseId = activeCourse.id, lessonId = currentLesson().id;
+  const assessments = attempt.results.map((r, i) => r.type === "written" ? Array.from(document.querySelectorAll('[data-practice-assessment="' + i + '"]')).map((node) => node.value) : null).filter(Boolean);
+  btn.disabled = true;
+  try {
+    const x = await request(endpoint("practice-self-assessment"), "POST", { lesson: lessonId, practiceId: p.id, attemptId: attempt.id, assessments });
+    if (activeCourse?.id !== courseId) return;
+    const index = activeCourse.attempts.findIndex((a) => a.id === x.id);
+    if (index >= 0) activeCourse.attempts[index] = x;
+    activeCourse.study[lessonId] = x.study;
+    if (currentLesson().id === lessonId && appState.activeStage === "practice" && currentLesson().practice?.id === p.id)
+      renderLessonPracticeResult(x, p);
+    syncView();
+    showToast("自评已保存，练习阶段已完成");
+  } catch (e) { error(e); }
+  finally { if (btn.isConnected) btn.disabled = false; }
+}
 function quizItems() {
   return (currentLesson().quiz || []).filter(
     (_, i) => i % 2 === (appState.activeStage === "test" ? 1 : 0),
@@ -753,12 +863,18 @@ function quizItems() {
 }
 renderQuiz = () => {
   quizAnswers = [];
+  const controls = appState.activeStage === "practice" ? practiceControls() : "";
+  if (appState.activeStage === "practice" && currentLesson().practice) {
+    el("quizTag").textContent = "PRACTICE · 课件10题（8选择＋2解答）";
+    renderLessonPractice(currentLesson().practice, controls);
+    return;
+  }
   const qs = quizItems();
   el("quizTag").textContent =
     appState.activeStage === "test"
       ? "TEST · 独立单元测评"
       : "PRACTICE · 随堂巩固";
-  el("quizBody").innerHTML = qs.length
+  el("quizBody").innerHTML = controls + (appState.activeStage === "practice" && qs.length ? '<p class="text-xs text-slate-500 my-3">以下为原有随堂题；选择课件并生成后，将显示完整10题。</p>' : "") + (qs.length
     ? qs
         .map(
           (q, i) =>
@@ -786,7 +902,7 @@ renderQuiz = () => {
         .join("") +
       button("提交并查看解析", "submitQuiz(this)") +
       '<div id="attemptResult" class="mt-3 text-sm"></div>'
-    : '<p class="text-sm">本单元尚无题目，请点击「重生成本单元」。</p>';
+    : '<p class="text-sm">本单元尚无题目，请点击「重生成本单元」。</p>');
   renderMathInContainer(el("quizBody"));
 };
 function chooseAnswer(i, j, b) {
@@ -863,20 +979,51 @@ function pdfJobStatus(status) {
     failed: "已失败",
   }[status] || status;
 }
+function pdfFailureExplanation(doc) {
+  const detail = String(doc.error || "");
+  const uncertain = /结果待核对|暂停自动重试/.test(detail + " " + (doc.stage || ""));
+  let reason = "暂无法判断具体原因。";
+  let suggestion = "展开技术详情，使用错误码和 RequestId 排查，或联系服务支持。";
+  if (/OutOfCredit/i.test(detail)) {
+    reason = "百炼知识库索引服务额度或余额不足。";
+    suggestion = "请在阿里云百炼检查索引服务额度、账号欠费及服务开通状态；模型调用额度不一定适用于索引。";
+  } else if (/InvalidAccessKey|SignatureDoesNotMatch|InvalidSecurityToken|AuthenticationFailed|Unauthorized|身份验证失败/i.test(detail)) {
+    reason = "云端身份验证失败。";
+    suggestion = "请在服务端核对 AccessKey 和凭据有效性，更新后重启服务；不要将密钥发送给他人。";
+  } else if (/Forbidden|AccessDenied|NoPermission|权限不足/i.test(detail)) {
+    reason = "当前账号或工作空间没有执行此操作的权限。";
+    suggestion = "请检查 AccessKey 对应账号的百炼权限，以及 WORKSPACE_ID 是否属于当前账号和区域。";
+  } else if (/本地.*(?:不存在|已清理)|缺少.*MD5/.test(detail)) {
+    reason = "本地待处理文件缺失或记录不完整。";
+    suggestion = "请先核对云端是否已有文件、知识库或任务，再处理此失败记录，不要直接重复建库。";
+  } else if (/SAFE_CHECK_FAILED/i.test(detail)) {
+    reason = "文档未通过云端安全检查。";
+    suggestion = "请核对课件内容和百炼文档要求，查看技术详情中的具体检查结果。";
+  } else if (/PARSE_FAILED|文档解析失败|没有有效的 PDF 文件头/i.test(detail)) {
+    reason = "PDF 未能成功解析。";
+    suggestion = "请检查 PDF 是否能正常打开、是否加密或损坏，并参考技术详情中的解析信息。";
+  } else if (/ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|超时|timeout|network/i.test(detail)) {
+    reason = "连接云端失败或等待响应超时。";
+    suggestion = "请检查网络和云服务状态；超时不代表云端操作没有执行。";
+  }
+  if (uncertain) suggestion += " 云端操作结果仍待核对，请先在百炼控制台确认现有资源，不要盲目重试或重复上传。";
+  return { reason, suggestion };
+}
+
 function renderPdfWorkflow(docs, jobs) {
   const list = el("pdfDocumentList");
   const jobList = el("pdfJobList");
   if (!list || !jobList) return;
   const enabled = serverMode?.pdfTextbook === "enabled";
-  list.innerHTML = docs.length
-    ? docs
-        .map((doc) => {
+  const renderDocument = (doc) => {
           const actions = [];
           if (doc.status === "failed")
             actions.push(
               '<button type="button" class="pdf-action px-3 rounded-xl border border-slate-300 text-xs text-slate-700 hover:bg-slate-100" data-pdf-retry="' +
                 escapeHTML(doc.id) +
-                '">重试索引</button>',
+                '">重试索引</button>' +
+              '<button type="button" class="pdf-action pdf-delete-action" data-pdf-delete="' + escapeHTML(doc.id) +
+              '" aria-label="删除失败文档" title="删除本地失败记录"><i data-lucide="trash-2" aria-hidden="true" class="w-4 h-4"></i></button>',
             );
           if (doc.canRebuild)
             actions.push(
@@ -900,6 +1047,7 @@ function renderPdfWorkflow(docs, jobs) {
                 .join("") +
               "</ol></details>"
             : "";
+          const failure = doc.status === "failed" ? pdfFailureExplanation(doc) : null;
           return (
             '<article class="pdf-document-item"><div class="flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><p class="text-sm font-semibold break-words">' +
             escapeHTML(doc.name) +
@@ -912,17 +1060,27 @@ function renderPdfWorkflow(docs, jobs) {
             '</div></div><p class="text-xs text-slate-600 mt-2">' +
             escapeHTML(doc.stage || "") +
             "</p>" +
+            (failure
+              ? '<div class="pdf-failure-hint"><p><strong>失败原因：</strong>' + escapeHTML(failure.reason) +
+                '</p><p class="mt-1"><strong>建议处理：</strong>' + escapeHTML(failure.suggestion) + '</p></div>'
+              : "") +
             (doc.error
-              ? '<p class="text-xs text-red-700 mt-2 whitespace-pre-wrap">' +
+              ? '<details class="pdf-error-details"><summary>技术详情</summary><p class="text-xs text-red-700 mt-2 whitespace-pre-wrap">' +
                 escapeHTML(doc.error) +
-                "</p>"
+                "</p></details>"
               : "") +
             outline +
             "</article>"
           );
-        })
-        .join("")
-    : '<p class="text-xs text-slate-500 py-3">尚未上传 PDF 教材。</p>';
+  };
+  const uploaded = docs.filter((doc) => doc.status !== "failed");
+  const failed = docs.filter((doc) => doc.status === "failed");
+  const group = (id, title, items, empty) =>
+    '<section class="pdf-document-group" aria-labelledby="' + id + '"><h4 id="' + id +
+    '" class="pdf-document-group-title">' + title + '（' + items.length + '）</h4>' +
+    (items.length ? items.map(renderDocument).join("") : '<p class="pdf-document-empty">' + empty + '</p>') + '</section>';
+  list.innerHTML = group("pdfUploadedTitle", "已上传文档", uploaded, "暂无已上传文档。") +
+    group("pdfFailedTitle", "上传失败文档", failed, "暂无上传失败文档。");
   jobList.innerHTML = jobs.length
     ? '<h4 class="text-xs font-bold text-slate-700 mt-5 mb-1">重建任务</h4>' +
       jobs
@@ -954,6 +1112,9 @@ function renderPdfWorkflow(docs, jobs) {
   list.querySelectorAll("[data-pdf-retry]").forEach((button) =>
     button.addEventListener("click", () => retryPdfIndex(button.dataset.pdfRetry, button)),
   );
+  list.querySelectorAll("[data-pdf-delete]").forEach((button) =>
+    button.addEventListener("click", () => deleteFailedPdf(button.dataset.pdfDelete, button)),
+  );
   list.querySelectorAll("[data-pdf-rebuild]").forEach((button) =>
     button.addEventListener("click", () => startPdfRebuild(button.dataset.pdfRebuild, button)),
   );
@@ -967,9 +1128,10 @@ function renderPdfWorkflow(docs, jobs) {
     if (activeJob) live.textContent = activeJob.stage + "（" + activeJob.progress + "%）";
     else if (activeDoc) live.textContent = activeDoc.stage;
     else if (docs.some((doc) => doc.status === "failed"))
-      live.textContent = "有 PDF 索引失败，请查看原因并重试或重新上传。";
+      live.textContent = "有 PDF 处理失败，请在上传失败文档中查看原因，确认后再重试。";
     else if (docs.some((doc) => doc.status === "ready"))
       live.textContent = "PDF 已就绪，可创建课程新版本；原课程不会被覆盖。";
+    else live.textContent = "尚无待处理 PDF，可选择教材上传。";
   }
   lucide.createIcons();
 }
@@ -1092,9 +1254,11 @@ async function uploadPdfTextbook(btn) {
     if (!response.ok) throw Error(result.error || "PDF 上传失败");
     el("pdfFile").value = "";
     el("pdfConsent").checked = false;
-    showToast("PDF 已接收，阿里云百炼正在解析并建立索引");
+    const message = result.message || "PDF 已接收，阿里云百炼正在解析并建立索引";
+    showToast(message);
+    el("pdfLiveStatus").textContent = message;
     const state = await refreshPdfView();
-    if (state) schedulePdfPoll(300);
+    if (state && pdfWorkflowActive(state.docs, state.jobs)) schedulePdfPoll(300);
   } catch (e) {
     error(e);
     if (el("pdfLiveStatus")) el("pdfLiveStatus").textContent = e.message;
@@ -1106,6 +1270,25 @@ async function uploadPdfTextbook(btn) {
     }
   }
 }
+async function deleteFailedPdf(documentId, btn) {
+  if (pdfActionPending) return;
+  if (!confirm("仅删除本地失败记录及残留 PDF，不会删除百炼云端文件、知识库或课程。云端资源仍需在控制台处理，重新上传可能产生重复云资源。确定删除？")) return;
+  pdfActionPending = true;
+  btn.disabled = true;
+  try {
+    await request(endpoint("pdf-documents/" + documentId), "DELETE");
+    showToast("本地失败记录已删除，云端资源未删除");
+    pdfActionPending = false;
+    const state = await refreshPdfView();
+    if (state && pdfWorkflowActive(state.docs, state.jobs)) schedulePdfPoll(300);
+  } catch (e) {
+    error(e);
+  } finally {
+    pdfActionPending = false;
+    if (btn.isConnected) btn.disabled = false;
+  }
+}
+
 async function retryPdfIndex(documentId, btn) {
   if (pdfActionPending) return;
   pdfActionPending = true;
@@ -1179,7 +1362,7 @@ async function saveNote(btn) {
 function openReview() {
   const wrong = (activeCourse.attempts || []).flatMap((a) =>
     a.results
-      .filter((r) => !r.correct)
+      .filter((r) => r.correct === false)
       .map((r) => ({ ...r, title: a.title, created: a.created })),
   );
   dialog(

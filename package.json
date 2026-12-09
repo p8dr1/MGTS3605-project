@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
-    "test": "node --test --test-concurrency=1 test.mjs pdf-test.mjs research-test.mjs search-test.mjs",
+    "test": "node --test --test-concurrency=1 test.mjs pdf-test.mjs research-test.mjs search-test.mjs practice-test.mjs",
     "build:css": "tailwindcss -i ./public/input.css -o ./public/assets/tailwind.css --minify"
   },
   "engines": {

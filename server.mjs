@@ -1,4 +1,5 @@
 import { reaAction } from "./rea.mjs";
+import { generatePractice } from "./practice.mjs";
 import { createPdfWorkflow } from "./bailian-pdf.mjs";
 import {
   answerLearningQuestion,
@@ -615,7 +616,7 @@ const server = http.createServer(async (req, res) => {
       if (parts[1] === "courses" && parts[2]) {
         let c = get(parts[2]);
         const action = parts[3];
-        if (["study", "interrupt", "attempt", "deepen"].includes(action)) {
+        if (["study", "interrupt", "attempt", "deepen", "practice-self-assessment"].includes(action)) {
           if (req.method !== "POST")
             return send(res, 405, { error: "需要POST" });
           return send(
@@ -623,6 +624,11 @@ const server = http.createServer(async (req, res) => {
             200,
             await reaAction({ action, b, c, save, get, llm, event }),
           );
+        }
+        if (action === "practice" && parts.length === 4) {
+          if (req.method !== "POST") return send(res, 405, { error: "需要POST" });
+          if (!config.key) throw new Error("请先配置 LLM_API_KEY 并重启服务");
+          return send(res, 200, await generatePractice({ course: c, lessonId: b.lesson, documentId: b.documentId, retrieve: pdfWorkflow.retrieveForPractice, llm, get, save, event }));
         }
         if (!action) {
           if (req.method === "DELETE") {
@@ -699,7 +705,9 @@ const server = http.createServer(async (req, res) => {
           return send(res, 405, { error: "研究证据接口方法不正确" });
         }
         if (action === "pdf-documents") {
-          if (parts[4] && parts[5] === "retry" && req.method === "POST")
+          if (parts.length === 5 && req.method === "DELETE")
+            return send(res, 200, pdfWorkflow.removeFailedDocument(c, parts[4]));
+          if (parts.length === 6 && parts[5] === "retry" && req.method === "POST")
             return send(res, 202, pdfWorkflow.retry(c, parts[4]));
           if (req.method === "GET" && !parts[4])
             return send(res, 200, pdfWorkflow.listDocuments(c));

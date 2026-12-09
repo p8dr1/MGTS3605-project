@@ -1,7 +1,7 @@
-# Complete Windows portable build; root .env must contain no secrets.
 .env*
-!/.env
 !/.env.example
+.claude/
+data/
 *.log
 *.sqlite-shm
 *.sqlite-wal
