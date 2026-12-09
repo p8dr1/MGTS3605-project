@@ -193,7 +193,9 @@ test("PDF duplicate upload feedback preserves server messages and polls only act
 });
 
 async function start(data, overrides = {}) {
-  const child = spawn(process.execPath, ["server.mjs"], {
+  const mockBase = overrides.LLM_BASE_URL;
+  const preload = mockBase ? ['--import', 'data:text/javascript,' + encodeURIComponent(`const original = globalThis.fetch; globalThis.fetch = (url, options) => original(String(url).replace('https://api.deepseek.com', ${JSON.stringify(mockBase)}), options);`)] : [];
+  const child = spawn(process.execPath, [...preload, "server.mjs"], {
     cwd: import.meta.dirname,
     env: {
       ...process.env,
@@ -205,6 +207,7 @@ async function start(data, overrides = {}) {
       WORKSPACE_ID: "",
       BAILIAN_WORKSPACE_ID: "",
       ...overrides,
+      ...(mockBase ? { LLM_BASE_URL: "https://api.deepseek.com" } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,

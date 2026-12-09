@@ -1388,31 +1388,147 @@ function openReview() {
       "</div>",
   );
 }
-openApiModal = () => {
-  const deepseekText =
-    serverMode?.mode === "live"
-      ? "已读取服务端模型配置：" +
-        serverMode.model +
-        "。生成课程、深入讲解、追问和重生成时调用模型。"
-      : "未配置模型，当前可浏览示范内容。";
-  const pdfText = serverMode?.pdfTextbook === "enabled"
-    ? "PDF 教材模式已启用：阿里云百炼知识库负责解析、索引与证据检索，DeepSeek 依据真实切片生成课程骨架和最终课程。"
-    : "PDF 教材模式未启用：需要配置服务端阿里云 AccessKey、WORKSPACE_ID 与 LLM_API_KEY。";
-  el("serverStatus").textContent = deepseekText + "\n\n" + pdfText + "\n\nAccessKey、模型密钥、业务空间配置和预签名上传地址不会发送至浏览器。";
-  el("serverStatus").classList.add("whitespace-pre-line");
+let settingsFormState = null;
+let settingsFocusReturn = null;
+let settingsOpenVersion = 0;
+const settingsLabels = {
+  LLM_API_KEY: "模型 API Key", DEEPSEEK_SEARCH_API_KEY: "DeepSeek 搜索 API Key",
+  TAVILY_API_KEY: "Tavily API Key", BRAVE_SEARCH_API_KEY: "Brave API Key",
+  ALIBABA_CLOUD_ACCESS_KEY_ID: "阿里云 AccessKey ID", ALIBABA_CLOUD_ACCESS_KEY_SECRET: "阿里云 AccessKey Secret",
+};
+function updateApiModeLabel() {
+  el("apiModeLabel").textContent = (serverMode?.settingsRestartRequired ? "待重启 · " : "") +
+    (serverMode?.mode === "live" ? "服务端模型 · " + serverMode.model : "未配置模型 · 示范课");
+}
+async function settingsRequest(method = "GET", payload) {
+  const response = await fetch("/api/settings", {
+    method, headers: { "X-HyperKnow-Settings": "1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
+    ...(payload ? { body: JSON.stringify(payload) } : {}), cache: "no-store",
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || "配置操作失败");
+  return value;
+}
+function settingsInput(key, label, value, hint = "") {
+  return '<label class="settings-field" for="setting-' + key + '"><span>' + label + '</span><input id="setting-' + key + '" data-setting-value="' + key + '" value="' + escapeHTML(value) + '" maxlength="1000" autocomplete="off">' + (hint ? '<small>' + hint + '</small>' : '') + '</label>';
+}
+function settingsSecret(key, state) {
+  return '<div class="settings-field"><label for="setting-' + key + '">' + settingsLabels[key] + '</label><input type="password" id="setting-' + key + '" data-setting-secret="' + key + '" maxlength="4000" autocomplete="off" placeholder="' + (state.secrets[key] ? '已配置，留空保留' : '未配置') + '"><label class="settings-check"><input type="checkbox" data-setting-clear="' + key + '">清除此凭据（重启后也不回退到 .env）</label></div>';
+}
+const protocolLabels = { 'chat-completions': 'OpenAI Chat Completions', responses: 'OpenAI Responses', 'anthropic-messages': 'Anthropic Messages' };
+let providerEditingId = null;
+function renderProviderManager(state) {
+  const profiles = state.profiles || [];
+  return '<fieldset class="settings-group"><legend>模型供应商</legend><p class="settings-help">当前运行：' + escapeHTML(state.runningProfile?.name || '现有配置') + '；下次启动：' + escapeHTML(profiles.find((p) => p.id === state.activeProfileId)?.name || '现有配置') + '。保存或切换后重启生效。</p><div class="provider-list">' + profiles.map((p) => '<article class="provider-card"><strong>' + escapeHTML(p.name) + '</strong><p>' + escapeHTML(protocolLabels[p.protocol] || p.protocol) + ' · ' + escapeHTML(p.model) + '</p><small>' + (p.hasKey ? '密钥已配置' : '未配置密钥') + (p.id === state.activeProfileId ? ' · 下次使用' : '') + '</small><div class="provider-actions"><button type="button" data-provider-edit="' + escapeHTML(p.id) + '">编辑</button><button type="button" data-provider-select="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId ? 'disabled' : '') + '>设为使用项</button><button type="button" data-provider-delete="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId || profiles.length < 2 ? 'disabled' : '') + '>删除</button></div></article>').join('') + '</div><button type="button" class="pdf-action" onclick="editModelProvider()">＋ 新增供应商</button><div id="providerEditor"></div><p id="providerMessage" role="status" class="settings-message"></p></fieldset>';
+}
+function bindProviderActions() {
+  const form = el('settingsForm');
+  form.querySelectorAll('[data-provider-edit]').forEach((b) => b.addEventListener('click', () => editModelProvider(b.dataset.providerEdit)));
+  form.querySelectorAll('[data-provider-select]').forEach((b) => b.addEventListener('click', () => providerOperation({ action: 'select', id: b.dataset.providerSelect }, b)));
+  form.querySelectorAll('[data-provider-delete]').forEach((b) => b.addEventListener('click', () => { if (confirm('删除此供应商的本地配置和密钥？当前运行进程在重启前仍使用启动配置。')) providerOperation({ action: 'delete', id: b.dataset.providerDelete }, b); }));
+}
+function providerInput(key, label, value = '', password = false) {
+  return '<label class="settings-field" for="provider-' + key + '"><span>' + label + '</span><input id="provider-' + key + '" ' + (password ? 'type="password" placeholder="留空保留已有密钥"' : 'value="' + escapeHTML(value) + '"') + ' maxlength="' + (password ? '4000' : '1000') + '" autocomplete="off"></label>';
+}
+function editModelProvider(id) {
+  const p = settingsFormState.profiles.find((item) => item.id === id);
+  providerEditingId = p?.id || null;
+  el('providerEditor').innerHTML = '<section class="provider-editor"><h4>' + (p ? '编辑供应商' : '新增供应商') + '</h4>' + providerInput('name', '名称', p?.name) + '<label class="settings-field" for="provider-protocol"><span>接口协议</span><select id="provider-protocol">' + Object.entries(protocolLabels).map(([key, label]) => '<option value="' + key + '" ' + (p?.protocol === key ? 'selected' : '') + '>' + label + '</option>').join('') + '</select></label>' + providerInput('baseURL', 'API 服务根地址', p?.baseURL || 'https://api.deepseek.com') + '<p class="settings-help">Chat/Responses 填服务商提供的根地址或 /v1；Messages 填根地址或 /v1。不要填 /chat/completions、/responses 或 /messages。供应商必须实际支持所选协议。</p>' + providerInput('model', '默认模型名称', p?.model || '') + providerInput('apiKey', p?.hasKey ? 'API Key（已配置，留空保留）' : 'API Key（未配置）', '', true) + '<label class="settings-check"><input id="provider-clear-key" type="checkbox">清除此供应商密钥</label><details><summary>高级：角色模型（留空继承默认模型）</summary>' + ['planner', 'writer', 'extractor'].map((role) => providerInput(role, { planner: '调研规划模型', writer: '研究回答模型', extractor: '内容提取模型' }[role], p?.models?.[role])).join('') + '</details><div class="settings-actions"><button type="button" onclick="cancelProviderEdit()">取消编辑</button><button type="button" class="pdf-action pdf-rebuild-primary" onclick="saveModelProvider(this)">保存供应商</button></div></section>';
+  el('provider-name').focus();
+}
+function cancelProviderEdit() {
+  if (el('provider-apiKey')) el('provider-apiKey').value = '';
+  el('providerEditor').innerHTML = '';
+  providerEditingId = null;
+}
+async function providerOperation(operation, button) {
+  if (button) button.disabled = true;
+  const version = settingsOpenVersion;
+  try {
+    const state = await settingsRequest('POST', { provider: operation });
+    serverMode.settingsRestartRequired = state.restartRequired;
+    updateApiModeLabel();
+    if (version === settingsOpenVersion && !el('apiModal').classList.contains('hidden')) {
+      renderSettingsForm(state);
+      el('providerMessage').textContent = '供应商配置已保存，重启项目后生效；未进行云端验证。';
+    }
+  } catch (e) { if (el('providerMessage')) el('providerMessage').textContent = e.message; }
+  finally { if (button?.isConnected) button.disabled = false; }
+}
+async function saveModelProvider(button) {
+  const value = (key) => el('provider-' + key).value;
+  const profile = { ...(providerEditingId ? { id: providerEditingId } : {}), name: value('name'), protocol: value('protocol'), baseURL: value('baseURL'), model: value('model'), apiKey: value('apiKey'), models: Object.fromEntries(['planner', 'writer', 'extractor'].map((role) => [role, value(role)])) };
+  await providerOperation({ action: 'save', profile, clearKey: el('provider-clear-key').checked }, button);
+}
+function renderSettingsForm(state) {
+  settingsFormState = state;
+  const v = state.values;
+  el("settingsForm").innerHTML = '<p class="settings-notice">本机共享配置，不是多用户独立账号。保存到本地 data/settings.json，优先于 .env，重启后生效。密钥以明文存储在本机文件，请保护电脑和备份。</p>' +
+    '<p id="settingsRestartNotice" class="settings-notice" ' + (state.restartRequired ? '' : 'hidden') + '>配置已保存，请关闭启动窗口后重新运行 start.bat。当前请求仍使用原配置；保存不会验证密钥、额度或自动调用云端。</p>' +
+    renderProviderManager(state) +
+    '<details class="settings-group"><summary>搜索服务配置</summary><label class="settings-field" for="setting-SEARCH_PROVIDER"><span>搜索提供商</span><select id="setting-SEARCH_PROVIDER" data-setting-value="SEARCH_PROVIDER">' +
+    [["auto", "自动选择"], ["deepseek", "DeepSeek"], ["tavily", "Tavily"], ["brave", "Brave"], ["duckduckgo", "DuckDuckGo"]].map(([key, label]) => '<option value="' + key + '" ' + (v.SEARCH_PROVIDER === key ? 'selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
+    ['COURSE_SEARCH_ENABLED', 'SEARCH_FETCH_PAGES'].map((key) => '<label class="settings-check"><input type="checkbox" data-setting-boolean="' + key + '" ' + (v[key] ? 'checked' : '') + '>' + (key === 'COURSE_SEARCH_ENABLED' ? '启用课程联网检索' : '读取网页正文') + '</label>').join('') +
+    '<p class="settings-help">DeepSeek 搜索仅在选中 Chat Completions 协议且主 API 地址为官方 DeepSeek 时复用主密钥；其它情况请填写独立搜索密钥。密钥只发送给对应服务商。</p>' +
+    ['DEEPSEEK_SEARCH_API_KEY', 'TAVILY_API_KEY', 'BRAVE_SEARCH_API_KEY'].map((key) => settingsSecret(key, state)).join('') + '</details>' +
+    '<details class="settings-group"><summary>百炼 PDF 配置</summary><p class="settings-help">用于文档解析、索引和原文检索，索引服务可能单独收费。已填写不代表权限或额度可用。</p>' +
+    settingsSecret('ALIBABA_CLOUD_ACCESS_KEY_ID', state) + settingsSecret('ALIBABA_CLOUD_ACCESS_KEY_SECRET', state) +
+    settingsInput('WORKSPACE_ID', '百炼业务空间 ID', v.WORKSPACE_ID) + '<label class="settings-field" for="setting-BAILIAN_ENDPOINT"><span>百炼区域</span><select id="setting-BAILIAN_ENDPOINT" data-setting-value="BAILIAN_ENDPOINT"><option value="bailian.cn-beijing.aliyuncs.com">北京（bailian.cn-beijing.aliyuncs.com）</option></select></label><p class="settings-help">页面首版仅支持北京区域，不接受自定义百炼地址，避免泄漏凭据。</p></details>' +
+    '<p id="settingsMessage" role="status" class="settings-message"></p><div class="settings-actions"><button type="button" onclick="closeApiModal()" class="pdf-action">取消</button><button type="submit" id="saveSettingsBtn" class="pdf-action pdf-rebuild-primary">保存搜索与百炼（重启生效）</button></div>';
+  bindProviderActions();
+}
+openApiModal = async () => {
+  const version = ++settingsOpenVersion;
+  settingsFocusReturn = document.activeElement;
   el("apiModal").classList.remove("hidden");
+  el("apiModal").querySelector('.settings-close')?.focus();
+  el("settingsForm").innerHTML = '<p role="status">正在读取配置…</p>';
+  el("serverStatus").textContent = '当前运行：' + (serverMode?.mode === 'live' ? serverMode.model : '示范模式') + '；PDF：' + (serverMode?.pdfTextbook === 'enabled' ? '已启用' : '未启用');
+  try { const state = await settingsRequest(); if (version === settingsOpenVersion && !el("apiModal").classList.contains("hidden")) renderSettingsForm(state); }
+  catch (e) { if (version === settingsOpenVersion) el("settingsForm").textContent = e.message; }
 };
 function closeApiModal() {
+  settingsOpenVersion += 1;
+  el("settingsForm").querySelectorAll('input[type="password"]').forEach((input) => { input.value = ''; });
   el("apiModal").classList.add("hidden");
+  settingsFormState = null;
+  settingsFocusReturn?.focus();
+}
+window.addEventListener("keydown", (event) => {
+  if (el("apiModal").classList.contains("hidden")) return;
+  if (event.key === "Escape") { event.preventDefault(); closeApiModal(); }
+  if (event.key !== "Tab") return;
+  const controls = Array.from(el("apiModal").querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary')).filter((node) => node.getClientRects().length);
+  const first = controls[0], last = controls[controls.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+});
+async function saveServiceSettings(event) {
+  event.preventDefault();
+  const form = el("settingsForm"), button = el("saveSettingsBtn");
+  if (!button || button.disabled || !settingsFormState) return;
+  const values = {}, secrets = {}, clearSecrets = [];
+  form.querySelectorAll('[data-setting-value]').forEach((input) => { values[input.dataset.settingValue] = input.value; });
+  form.querySelectorAll('[data-setting-boolean]').forEach((input) => { values[input.dataset.settingBoolean] = input.checked; });
+  form.querySelectorAll('[data-setting-secret]').forEach((input) => { if (input.value) secrets[input.dataset.settingSecret] = input.value; });
+  form.querySelectorAll('[data-setting-clear]:checked').forEach((input) => clearSecrets.push(input.dataset.settingClear));
+  button.disabled = true;
+  try {
+    const state = await settingsRequest('POST', { values, secrets, clearSecrets });
+    serverMode.settingsRestartRequired = state.restartRequired;
+    updateApiModeLabel();
+    if (!el("apiModal").classList.contains("hidden")) {
+      renderSettingsForm(state);
+      el("settingsMessage").textContent = state.restartRequired ? '已保存。请重启项目后使用新配置，保存未进行云端验证。' : '配置已保存，与当前启动配置一致。';
+    }
+  } catch (e) { if (el("settingsMessage")) el("settingsMessage").textContent = e.message; }
+  finally { if (button.isConnected) button.disabled = false; }
 }
 window.addEventListener("DOMContentLoaded", async () => {
   try {
     localStorage.removeItem("hyperknow_rea_api");
     serverMode = await request("/status");
-    el("apiModeLabel").textContent =
-      serverMode.mode === "live"
-        ? "服务端模型 · " + serverMode.model
-        : "未配置模型 · 示范课";
+    updateApiModeLabel();
     await refreshCourseList();
     await showCourseHome();
     lucide.createIcons();
