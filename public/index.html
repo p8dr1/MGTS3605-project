@@ -907,5 +907,149 @@
   </div>
 
 <div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"><div class="bg-white rounded-2xl p-6 max-w-lg w-full shadow-xl"><button onclick="closeApiModal()" class="float-right">✕</button><h3 class="font-bold mb-4">服务端模型配置</h3><p id="serverStatus" class="text-sm leading-relaxed"></p><p class="text-xs text-slate-500 mt-4">密钥由服务器 .env 读取，不保存在浏览器。修改配置后重启服务。</p></div></div><div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div><dialog id="workModal" class="rounded-2xl p-6 max-w-3xl w-full shadow-xl border border-slate-200"></dialog><script src="/math-utils.js"></script><script src="/content-utils.js"></script><script src="/original.js"></script><script src="/integration.js"></script><script src="/research-ui.js"></script>
+<!-- ==================== UI 视觉重构与重点自动加粗补丁 ==================== -->
+<style>
+  /* 1. 严格区分左、中、右三栏的视觉层次 */
+  #leftSidebar {
+    background-color: #f1f5f9 !important;
+    border-right: 1px solid #cbd5e1 !important;
+  }
+  #leftSidebar > div:first-child {
+    background-color: #e2e8f0/50 !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+  }
+  #whiteboardScrollArea {
+    background-color: #f8fafc !important;
+    background-image: radial-gradient(#cbd5e1 1px, transparent 1px) !important;
+    background-size: 24px 24px !important;
+  }
+  #rightSidebar {
+    background-color: #f5f5f4 !important;
+    border-left: 1px solid #d6d3d1 !important;
+  }
+  #rightSidebar > div:first-child,
+  #rightSidebar form {
+    background-color: #fafaf9 !important;
+  }
+
+  /* 2. 压缩左侧冗长的 R1~R12 来源标签，告别占屏 */
+  .unit-source-links {
+    gap: 6px !important;
+    padding: 4px 10px 10px !important;
+  }
+  .unit-source-link {
+    min-width: auto !important;
+    min-height: 24px !important;
+    padding: 2px 8px !important;
+    border-radius: 6px !important;
+    background-color: #e2e8f0 !important;
+    color: #334155 !important;
+    font-size: 11px !important;
+  }
+  .unit-source-link:hover {
+    background-color: #cbd5e1 !important;
+    color: #0f172a !important;
+    text-decoration: none !important;
+  }
+
+  /* 3. 中央白板卡片：增强层次感、留白与阅读重点 */
+  #whiteboardContent > div {
+    background-color: #ffffff !important;
+    border: 1px solid #e2e8f0 !important;
+    border-left: 4px solid #4338ca !important;
+    border-radius: 14px !important;
+    box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.06) !important;
+    padding: 24px 28px !important;
+  }
+  #whiteboardContent h3,
+  #whiteboardContent h2 {
+    color: #0f172a !important;
+    letter-spacing: -0.01em;
+  }
+  #whiteboardContent p,
+  #whiteboardContent li {
+    color: #334155 !important;
+    line-height: 1.8 !important;
+    font-size: 14.5px !important;
+  }
+  /* 自动加粗的关键词样式 */
+  .auto-bold-key {
+    color: #0f172a !important;
+    font-weight: 700 !important;
+    background: linear-gradient(180deg, transparent 65%, #e0e7ff 65%);
+    padding: 0 2px;
+    border-radius: 2px;
+  }
+
+  /* 4. 右侧助手区：换掉刺眼橙色，优化大段文本可读性 */
+  #chatHistoryList {
+    background-color: #f5f5f4 !important;
+  }
+  #chatHistoryList > div {
+    line-height: 1.75 !important;
+    font-size: 13px !important;
+    color: #292524 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+  .research-action {
+    min-height: 34px !important;
+    padding: 5px 8px !important;
+    border-radius: 8px !important;
+    background-color: #ffffff !important;
+    border-color: #e7e5e4 !important;
+    color: #44403c !important;
+    font-weight: 500;
+  }
+  .research-action:hover {
+    background-color: #f0fdfa !important;
+    border-color: #99f6e4 !important;
+    color: #0f766e !important;
+  }
+  #sendInterruptBtn {
+    background-color: #0f766e !important; /* 沉稳深青绿替代亮橙色 */
+  }
+  #sendInterruptBtn:hover {
+    background-color: #115e59 !important;
+  }
+</style>
+
+<script>
+  // 自动识别白板与聊天区中“关键词：内容”结构，对冒号前重点自动加粗（自动跳过公式）
+  (function () {
+    function highlightKeyTerms(root) {
+      if (!root) return;
+      const targets = root.querySelectorAll('p, li');
+      targets.forEach((el) => {
+        if (el.dataset.boldEnhanced || el.closest('.katex') || el.querySelector('.katex')) return;
+        const firstNode = el.firstChild;
+        if (firstNode && firstNode.nodeType === Node.TEXT_NODE) {
+          const match = firstNode.textContent.match(/^(\s*[^：:\n]{2,14}[：:])([\s\S]*)/);
+          if (match) {
+            const span = document.createElement('strong');
+            span.className = 'auto-bold-key';
+            span.textContent = match[1];
+            firstNode.textContent = match[2];
+            el.insertBefore(span, firstNode);
+            el.dataset.boldEnhanced = '1';
+          }
+        }
+      });
+    }
+
+    const observer = new MutationObserver(() => {
+      highlightKeyTerms(document.getElementById('whiteboardContent'));
+      highlightKeyTerms(document.getElementById('chatHistoryList'));
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const wb = document.getElementById('whiteboardContent');
+      const chat = document.getElementById('chatHistoryList');
+      if (wb) observer.observe(wb, { childList: true, subtree: true });
+      if (chat) observer.observe(chat, { childList: true, subtree: true });
+      highlightKeyTerms(wb);
+      highlightKeyTerms(chat);
+    });
+  })();
+</script>
 </body>
 </html>
