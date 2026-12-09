@@ -1,5 +1,3 @@
-import { practiceAttempt, assessPractice } from "./practice.mjs";
-
 // REA-specific workflows. Model output remains data, never executable HTML.
 export async function reaAction({
   action,
@@ -124,11 +122,7 @@ export async function reaAction({
     }
     return l.deepSlides;
   }
-  if (action === "practice-self-assessment")
-    return assessPractice({ c, l, b, state, save });
   if (action === "attempt") {
-    if (b.stage === "practice" && (l.practice || b.practiceId))
-      return practiceAttempt({ c, l, b, state, save, event });
     if (!["practice", "test"].includes(b.stage))
       throw new Error("测验阶段无效");
     const qs = (l.quiz || []).filter(

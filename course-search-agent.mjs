@@ -16,9 +16,7 @@ function officialDeepSeekBase(value) {
     const url = new URL(value || "https://api.deepseek.com");
     return (
       url.protocol === "https:" &&
-      url.host === "api.deepseek.com" &&
-      ["", "/", "/v1", "/v1/"].includes(url.pathname) &&
-      !url.search && !url.hash &&
+      url.hostname === "api.deepseek.com" &&
       !url.username &&
       !url.password
     );
@@ -33,7 +31,7 @@ export function searchConfigFromEnv(env = process.env) {
   // Only reuse the model key when its configured endpoint is DeepSeek itself.
   // A key for a third-party OpenAI-compatible gateway must never be sent to
   // api.deepseek.com merely because the DeepSeek search provider was selected.
-  const reusableDeepSeekKey = (!env.LLM_PROTOCOL || env.LLM_PROTOCOL === "chat-completions") && officialDeepSeekBase(env.LLM_BASE_URL)
+  const reusableDeepSeekKey = officialDeepSeekBase(env.LLM_BASE_URL)
     ? env.LLM_API_KEY || ""
     : "";
   const deepseekKey = explicitDeepSeekKey || reusableDeepSeekKey;

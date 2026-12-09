@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.mjs",
-    "test": "node --test --test-concurrency=1 test.mjs pdf-test.mjs research-test.mjs search-test.mjs practice-test.mjs settings-test.mjs model-client-test.mjs",
+    "test": "node --test --test-concurrency=1 test.mjs pdf-test.mjs research-test.mjs search-test.mjs",
     "build:css": "tailwindcss -i ./public/input.css -o ./public/assets/tailwind.css --minify"
   },
   "engines": {
@@ -15,7 +15,6 @@
     "@alicloud/bailian20231229": "2.15.0",
     "@alicloud/openapi-client": "0.4.15",
     "@alicloud/tea-util": "1.4.11",
-    "@anthropic-ai/sdk": "1.18.0",
     "katex": "^0.16.22",
     "lucide": "^0.468.0",
     "pdfjs-dist": "^5.4.0"

@@ -189,57 +189,10 @@
       margin-top: 20px;
       padding-top: 20px;
     }
-    .practice-controls, .practice-question, .practice-answer {
-      margin: 12px 0;
-      padding: 16px;
-      border: 1px solid #e2e8f0;
-      border-radius: 14px;
-      overflow-wrap: anywhere;
-      min-width: 0;
-    }
-    .practice-controls { background: #eef2ff; }
-    .practice-question h4, .practice-answer h4 { font-weight: 700; margin-bottom: 10px; }
-    .practice-select, .practice-written, .practice-rubric select {
-      display: block;
-      width: 100%;
-      min-height: 44px;
-      border: 1px solid #cbd5e1;
-      border-radius: 10px;
-      padding: 10px;
-      background: white;
-      margin: 8px 0;
-    }
-    .practice-written { resize: vertical; }
-    .practice-option { display: block; width: 100%; text-align: left; border: 1px solid #cbd5e1; padding: 12px; border-radius: 10px; margin: 8px 0; min-height: 44px; }
-    .practice-generate, .practice-save-assessment { padding: 10px 14px; border-radius: 10px; }
-    .practice-save-assessment { background: #4f46e5; color: white; }
-    .practice-source { font-size: 12px; margin-top: 12px; }
-    .practice-source summary { min-height: 44px; cursor: pointer; display: flex; align-items: center; color: #4338ca; }
-    .practice-rubric { display: block; margin-top: 12px; font-size: 13px; }
-    .pdf-document-group {
-      margin-top: 20px;
-      padding: 16px;
-      border: 1px solid #e2e8f0;
-      border-radius: 16px;
-      min-width: 0;
-    }
-    .pdf-document-group-title {
-      margin: 0 0 4px;
-      font-size: 14px;
-      font-weight: 700;
-      color: #334155;
-    }
-    .pdf-document-empty {
-      margin: 0;
-      padding: 12px 0;
-      font-size: 12px;
-      color: #64748b;
-    }
     .pdf-document-item,
     .pdf-job-item {
       padding: 14px 0;
       border-bottom: 1px solid #e2e8f0;
-      overflow-wrap: anywhere;
       user-select: text;
     }
     .pdf-document-item:last-child,
@@ -249,35 +202,6 @@
     .pdf-action {
       min-height: 44px;
       cursor: pointer;
-    }
-    .pdf-delete-action {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 44px;
-      border: 1px solid #fecaca;
-      border-radius: 12px;
-      color: #b91c1c;
-      background: #fff;
-    }
-    .pdf-delete-action:hover { background: #fef2f2; }
-    .pdf-failure-hint {
-      margin-top: 12px;
-      padding: 12px;
-      border-radius: 10px;
-      background: #fff7ed;
-      color: #9a3412;
-      font-size: 12px;
-      line-height: 1.7;
-    }
-    .pdf-error-details { margin-top: 8px; }
-    .pdf-error-details summary {
-      min-height: 44px;
-      display: flex;
-      align-items: center;
-      cursor: pointer;
-      font-size: 12px;
-      color: #64748b;
     }
     .pdf-upload-primary,
     .pdf-rebuild-primary,
@@ -631,26 +555,6 @@
         justify-self: start;
       }
     }
-    .settings-modal { width: min(100%, 680px); max-height: 90vh; overflow-y: auto; padding: 24px; overflow-wrap: anywhere; }
-    .settings-close { float: right; min-width: 44px; min-height: 44px; }
-    .provider-list { display: grid; gap: 10px; }
-    .provider-card, .provider-editor { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; overflow-wrap: anywhere; min-width: 0; }
-    .provider-card p, .provider-card small { font-size: 12px; color: #64748b; }
-    .provider-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-    .provider-actions button { min-height: 40px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px 10px; font-size: 12px; }
-    .provider-actions button:disabled { opacity: .5; }
-    .provider-editor { margin-top: 12px; background: #f8fafc; }
-    .settings-group { border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin: 16px 0; min-width: 0; }
-    .settings-group legend, .settings-group summary { font-weight: 700; font-size: 14px; cursor: pointer; }
-    .settings-field { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; font-size: 13px; min-width: 0; }
-    .settings-field input:not([type="checkbox"]), .settings-field select { width: 100%; min-width: 0; min-height: 44px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: white; }
-    .settings-check { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 12px; }
-    .settings-help, .settings-field small { font-size: 12px; line-height: 1.7; color: #64748b; }
-    .settings-notice { background: #eef2ff; color: #3730a3; border-radius: 8px; padding: 12px; margin: 12px 0; font-size: 12px; line-height: 1.7; }
-    .settings-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
-    .settings-actions button { padding: 8px 16px; border-radius: 10px; }
-    .settings-message { font-size: 13px; color: #9a3412; line-height: 1.7; }
-    .settings-modal :focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
   </style>
 </head>
 <body data-view="home" class="h-screen flex flex-col overflow-hidden select-none sm:select-auto">
@@ -697,7 +601,7 @@
 
     <!-- 右侧模式切换与快捷操作 -->
     <div class="flex items-center gap-2">
-      <button onclick="openApiModal()" id="apiModeBadge" aria-label="配置模型、搜索与百炼服务" title="配置模型、搜索与百炼服务" class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer">
+      <button onclick="openApiModal()" id="apiModeBadge" aria-label="查看服务端模型与 PDF 教材配置" title="查看服务端模型与 PDF 教材配置" class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer">
         <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
         <span id="apiModeLabel">内置零消耗演示 (Mock)</span>
         <i data-lucide="settings-2" class="w-3.5 h-3.5 ml-0.5"></i>
@@ -1002,6 +906,6 @@
     </aside>
   </div>
 
-<div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"><section class="settings-modal bg-white rounded-2xl shadow-xl" role="dialog" aria-modal="true" aria-labelledby="settingsTitle"><button type="button" onclick="closeApiModal()" class="settings-close" aria-label="关闭服务配置">✕</button><h3 id="settingsTitle" class="font-bold mb-4">模型与服务配置</h3><p id="serverStatus" class="settings-help"></p><form id="settingsForm" onsubmit="saveServiceSettings(event)" autocomplete="off"></form></section></div><div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div><dialog id="workModal" class="rounded-2xl p-6 max-w-3xl w-full shadow-xl border border-slate-200"></dialog><script src="/math-utils.js"></script><script src="/content-utils.js"></script><script src="/original.js"></script><script src="/integration.js"></script><script src="/research-ui.js"></script>
+<div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"><div class="bg-white rounded-2xl p-6 max-w-lg w-full shadow-xl"><button onclick="closeApiModal()" class="float-right">✕</button><h3 class="font-bold mb-4">服务端模型配置</h3><p id="serverStatus" class="text-sm leading-relaxed"></p><p class="text-xs text-slate-500 mt-4">密钥由服务器 .env 读取，不保存在浏览器。修改配置后重启服务。</p></div></div><div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div><dialog id="workModal" class="rounded-2xl p-6 max-w-3xl w-full shadow-xl border border-slate-200"></dialog><script src="/math-utils.js"></script><script src="/content-utils.js"></script><script src="/original.js"></script><script src="/integration.js"></script><script src="/research-ui.js"></script>
 </body>
 </html>

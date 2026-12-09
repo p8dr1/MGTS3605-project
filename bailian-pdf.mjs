@@ -17,61 +17,16 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const clean = (value, limit = 1000) => String(value || "").trim().slice(0, limit);
 
 function errorMessage(error) {
-  let text = clean(error?.message || error || "未知错误", 1200)
+  return clean(error?.message || error || "未知错误", 1200)
     .replace(/https?:\/\/\S+/gi, "[远端地址已隐藏]")
-    .replace(/((?:OSSAccessKeyId|access[_-]?key(?:[_-]?(?:id|secret))?|api[_-]?key|SecurityToken|token|signature|authorization)\s*[=:]\s*)[^\s,;]+/gi, "$1[已隐藏]");
-  for (const name of ["ALIBABA_CLOUD_ACCESS_KEY_ID", "ALIBABA_CLOUD_ACCESS_KEY_SECRET", "LLM_API_KEY", "DEEPSEEK_SEARCH_API_KEY"])
-    if (process.env[name]) text = text.split(process.env[name]).join("[已隐藏]");
-  return text;
-}
-
-function diagnosticText(value) {
-  return typeof value === "string" && value ? errorMessage(value).slice(0, 300) : "";
-}
-
-function responseDiagnostic(response) {
-  const body = response?.body;
-  const fields = (value) => value && typeof value === "object"
-    ? Object.keys(value).slice(0, 20).map((key) => /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(key) ? key : "[字段名已隐藏]").join(",")
-    : typeof value;
-  return `HTTP=${Number(response?.statusCode) || "未知"}; Code=${diagnosticText(body?.code)}; RequestId=${diagnosticText(body?.requestId)}; body字段=${fields(body)}; data字段=${fields(body?.data)}`;
+    .replace(/(OSSAccessKeyId|Signature|SecurityToken)=[^&\s]+/gi, "$1=[已隐藏]");
 }
 
 function ensureResponse(response, label) {
   const body = response?.body;
-  if (body?.success !== true && body?.success !== "true")
-    throw new Error(`${label}失败：${body?.success === false || body?.success === "false" ? diagnosticText(body.message) || "云服务返回失败" : "响应缺少明确成功状态"}；${responseDiagnostic(response)}`);
-  if (!body.data || typeof body.data !== "object" || Array.isArray(body.data))
-    throw new Error(`${label}响应数据不完整；${responseDiagnostic(response)}`);
-  return body.data;
-}
-
-class PdfBailianClient extends Bailian.default {
-  async callApi(params, request, options) {
-    const response = await super.callApi(params, request, options);
-    if (!["CreateIndex", "SubmitIndexJob"].includes(params.action)) return response;
-    const raw = response?.body;
-    const read = (object, upper, lower) => object?.[upper] ?? object?.[lower];
-    const data = read(raw, "Data", "data");
-    const body = {
-      success: read(raw, "Success", "success"),
-      code: read(raw, "Code", "code"),
-      message: read(raw, "Message", "message"),
-      requestId: read(raw, "RequestId", "requestId"),
-      status: read(raw, "Status", "status"),
-      data,
-    };
-    const normalized = { ...response, body };
-    ensureResponse(normalized, params.action);
-    const id = read(data, "Id", "id");
-    if (typeof id !== "string" || !id.trim() || id.length > 500)
-      throw new Error(`${params.action}成功响应缺少有效 ID；${responseDiagnostic(normalized)}`);
-    return { ...response, body: {
-      Success: true, Code: body.code, Message: body.message,
-      RequestId: body.requestId, Status: body.status,
-      Data: { Id: id.trim(), IndexId: read(data, "IndexId", "indexId") },
-    } };
-  }
+  if (body?.success === false)
+    throw new Error(`${label}失败：${clean(body.message || body.code || "云服务返回失败")}`);
+  return body?.data || {};
 }
 
 function metadataPageNumber(metadata) {
@@ -136,7 +91,7 @@ export function createPdfWorkflow({
   )`);
 
   const documentColumns = db.prepare("PRAGMA table_info(pdf_documents)").all().map((column) => column.name);
-  for (const column of ["md5", "provider", "leaseId", "fileId", "indexId", "indexJobId", "indexStep"])
+  for (const column of ["md5", "provider", "leaseId", "fileId", "indexId", "indexJobId"])
     if (!documentColumns.includes(column)) db.exec(`ALTER TABLE pdf_documents ADD COLUMN ${column} TEXT`);
   if (!db.prepare("PRAGMA table_info(pdf_jobs)").all().some((column) => column.name === "title"))
     db.exec("ALTER TABLE pdf_jobs ADD COLUMN title TEXT");
@@ -178,7 +133,7 @@ export function createPdfWorkflow({
     });
     sdkConfig.endpoint = process.env.BAILIAN_ENDPOINT || "bailian.cn-beijing.aliyuncs.com";
     sdkConfig.protocol = process.env.BAILIAN_PROTOCOL || "HTTPS";
-    return new PdfBailianClient(sdkConfig);
+    return new Bailian.default(sdkConfig);
   }
 
   function runtime() {
@@ -310,33 +265,15 @@ export function createPdfWorkflow({
       await pipeline(req, meter, fs.createWriteStream(localPath, { flags: "wx" }));
       if (!bytes || Buffer.from(signature).toString("ascii") !== "%PDF-")
         throw new Error("文件没有有效的 PDF 文件头");
-      const digest = sha256.digest("hex");
-      const existing = db.prepare(`SELECT * FROM pdf_documents
-        WHERE provider=? AND sha256=? AND (course=? OR id=?)
-        ORDER BY CASE WHEN status='ready' AND COALESCE(indexId,'')<>'' THEN 0
-          WHEN status IN ('uploaded','indexing') THEN 1 ELSE 2 END, created DESC, id
-        LIMIT 1`).get(PROVIDER, digest, course.id, course.pdfSource?.documentId || "");
-      if (existing) {
-        fs.rmSync(localPath, { force: true });
-        const document = publicDocument(existing);
-        const message = document.canRebuild
-          ? "该文档已创建索引，无需重复上传。"
-          : ["uploaded", "indexing"].includes(document.status)
-            ? "该文档正在解析或建立索引，请勿重复上传。"
-            : document.status === "failed"
-              ? "该文档已有失败记录，本次未重新上传或重试，请在上传失败文档中查看原因。"
-              : "该文档已有记录但索引不可用，请先核对并处理现有记录。";
-        return { ...document, duplicate: true, message };
-      }
       const timestamp = now();
       db.prepare(
-        "INSERT INTO pdf_documents(id,course,name,bytes,sha256,md5,provider,status,stage,localPath,created,updated,indexStep) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO pdf_documents(id,course,name,bytes,sha256,md5,provider,status,stage,localPath,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
       ).run(
         id,
         course.id,
         name,
         bytes,
-        digest,
+        sha256.digest("hex"),
         md5.digest("hex"),
         PROVIDER,
         "uploaded",
@@ -344,7 +281,6 @@ export function createPdfWorkflow({
         localPath,
         timestamp,
         timestamp,
-        "upload",
       );
       setImmediate(() => void indexDocument(id));
       return publicDocument(documentRow(id));
@@ -449,10 +385,8 @@ export function createPdfWorkflow({
       const data = ensureResponse(response, "查询百炼解析状态");
       const status = clean(data.status, 80).toUpperCase();
       if (status === "PARSE_SUCCESS") return;
-      if (["PARSE_FAILED", "SAFE_CHECK_FAILED", "INDEX_BUILDING_FAILED"].includes(status)) {
-        updateDocument(row.id, { indexStep: "parse_failed" });
+      if (["PARSE_FAILED", "SAFE_CHECK_FAILED", "INDEX_BUILDING_FAILED"].includes(status))
         throw new Error(`百炼文档解析失败（${status}）：${clean(data.parseErrorMessage || "请检查 PDF 内容")}`);
-      }
       if (!["INIT", "PARSING", "IN_PARSE_QUEUE"].includes(status))
         throw new Error(`百炼返回未知文档解析状态：${status || "空状态"}`);
       updateDocument(row.id, { stage: `百炼文档解析中（${status}）` });
@@ -503,10 +437,9 @@ export function createPdfWorkflow({
       let row = documentRow(id);
       courseId = row.course;
       requireBailianDocument(row);
-      assertIndexCanContinue(row);
       if (!row.localPath || !fs.existsSync(row.localPath))
-        throw new Error("本地待索引 PDF 已不存在，请先核对云端资源并处理这条记录");
-      if (!row.md5) throw new Error("旧文档缺少百炼上传所需的 MD5，请先核对并处理这条记录");
+        throw new Error("本地待索引 PDF 已不存在，请重新上传");
+      if (!row.md5) throw new Error("旧文档缺少百炼上传所需的 MD5，请重新上传 PDF");
       const ai = client();
       if (!row.fileId) {
         await uploadToLease(row);
@@ -516,7 +449,7 @@ export function createPdfWorkflow({
       await waitForParse(row, ai);
       row = documentRow(id);
       if (!row.indexId) {
-        updateDocument(id, { stage: "文档解析完成，正在创建独立百炼知识库", indexStep: "creating" });
+        updateDocument(id, { stage: "文档解析完成，正在创建独立百炼知识库" });
         const response = await ai.createIndexWithOptions(
           workspaceId(),
           new Bailian.CreateIndexRequest({
@@ -529,22 +462,22 @@ export function createPdfWorkflow({
           {},
           runtime(),
         );
-        const indexId = ensureResponse(response, "创建百炼知识库").id;
-        if (typeof indexId !== "string" || !indexId.trim()) throw new Error("百炼未返回有效知识库 ID");
-        updateDocument(id, { indexId: indexId.trim(), indexStep: "created" });
+        const indexId = clean(ensureResponse(response, "创建百炼知识库").id, 500);
+        if (!indexId) throw new Error("百炼未返回知识库 ID");
+        updateDocument(id, { indexId });
         row = documentRow(id);
       }
       if (!row.indexJobId) {
-        updateDocument(id, { stage: "正在提交百炼知识库索引任务", indexStep: "submitting" });
+        updateDocument(id, { stage: "正在提交百炼知识库索引任务" });
         const response = await ai.submitIndexJobWithOptions(
           workspaceId(),
           new Bailian.SubmitIndexJobRequest({ indexId: row.indexId }),
           {},
           runtime(),
         );
-        const jobId = ensureResponse(response, "提交百炼索引任务").id;
-        if (typeof jobId !== "string" || !jobId.trim()) throw new Error("百炼未返回有效索引任务 ID");
-        updateDocument(id, { indexJobId: jobId.trim(), indexStep: "submitted" });
+        const jobId = clean(ensureResponse(response, "提交百炼索引任务").id, 500);
+        if (!jobId) throw new Error("百炼未返回索引任务 ID");
+        updateDocument(id, { indexJobId: jobId });
         row = documentRow(id);
       }
       updateDocument(id, { stage: "正在等待百炼知识库索引完成" });
@@ -560,11 +493,10 @@ export function createPdfWorkflow({
       if (localPath) fs.rmSync(localPath, { force: true });
       event(courseId, "PDF索引完成", row.name);
     } catch (error) {
-      const uncertain = ["creating", "submitting"].includes(documentRow(id).indexStep);
-      const message = errorMessage(error) + (uncertain ? "；操作结果待核对，请先在百炼控制台核对现有知识库/任务，禁止直接重复创建" : "");
+      const message = errorMessage(error);
       updateDocument(id, {
         status: "failed",
-        stage: uncertain ? "云端操作结果待核对，已暂停自动重试" : "索引失败；若本地文件仍保留，可点击重试",
+        stage: "索引失败；若本地文件仍保留，可点击重试",
         error: message,
       });
       if (courseId) event(courseId, "PDF索引失败", message);
@@ -842,26 +774,6 @@ export function createPdfWorkflow({
     return { items, warnings };
   }
 
-  async function retrieveForPractice(course, documentId, context) {
-    const row = accessibleDocument(course, documentId);
-    requireBailianDocument(row);
-    if (row.status !== "ready" || !row.indexId)
-      throw Object.assign(new Error("请选择已完成索引的 PDF 课件"), { status: 409 });
-    const queries = [context, `${context.slice(0, 1000)}；例题、习题、问题及解答`];
-    const seen = new Set();
-    const sources = [];
-    for (const query of queries) {
-      for (const node of await queryDocument(row, query, 6, true)) {
-        const key = node.chunkId || node.text;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        sources.push({ id: `P${sources.length + 1}`, documentId: row.id, fileName: row.name, pageNumber: node.pageNumber, chunkId: node.chunkId, text: node.text, query });
-      }
-    }
-    if (!sources.length) throw new Error("所选课件没有返回可核验原文，不能生成本讲练习");
-    return { name: row.name, sources };
-  }
-
   function listDocuments(course) {
     return db
       .prepare("SELECT * FROM pdf_documents WHERE course=? OR id=? ORDER BY created DESC")
@@ -897,55 +809,19 @@ export function createPdfWorkflow({
     return publicJob(jobRow(id));
   }
 
-  function removeFailedDocument(course, id) {
-    const row = documentRow(id);
-    if (row.course !== course.id)
-      throw Object.assign(new Error("只有文档所属课程可以删除此记录"), { status: 403 });
-    if (row.status !== "failed" || activeIndexes.has(id))
-      throw Object.assign(new Error("只能删除已停止处理的失败文档"), { status: 409 });
-    if (db.prepare("SELECT id FROM pdf_jobs WHERE documentId=? LIMIT 1").get(id))
-      throw Object.assign(new Error("此文档有关联重建任务，不能删除"), { status: 409 });
-    for (const saved of db.prepare("SELECT body FROM courses").all())
-      if (JSON.parse(saved.body).pdfSource?.documentId === id)
-        throw Object.assign(new Error("此文档仍被课程引用，不能删除"), { status: 409 });
-    if (row.localPath) {
-      const directory = path.resolve(uploadDir);
-      const expected = path.resolve(directory, `${id}.pdf`);
-      if (path.dirname(expected) !== directory || path.resolve(row.localPath) !== expected || fs.lstatSync(directory).isSymbolicLink() || fs.realpathSync(directory) !== directory)
-        throw Object.assign(new Error("本地文件路径不安全，已取消删除"), { status: 409 });
-      let stat;
-      try {
-        stat = fs.lstatSync(expected);
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      if (stat) {
-        if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(expected) !== path.join(fs.realpathSync(directory), `${id}.pdf`))
-          throw Object.assign(new Error("本地文件路径不安全，已取消删除"), { status: 409 });
-        fs.unlinkSync(expected);
-      }
-    }
-    db.prepare("DELETE FROM pdf_documents WHERE id=?").run(id);
-    event(course.id, "删除失败PDF", row.name);
-    return { ok: true };
-  }
-
-  function assertIndexCanContinue(row) {
-    if (["creating", "submitting"].includes(row.indexStep) || (!row.indexStep && !row.indexJobId))
-      throw Object.assign(new Error("云端创建或提交结果待核对，请先在百炼控制台核对知识库/任务 ID；不能直接重复创建"), { status: 409 });
-  }
-
   function retry(course, id) {
     const row = accessibleDocument(course, id);
     requireBailianDocument(row);
     if (row.status !== "failed") throw new Error("只有失败的索引可以重试");
-    assertIndexCanContinue(row);
     if (!row.localPath || !fs.existsSync(row.localPath))
-      throw new Error("本地 PDF 已清理，不能直接重试；请先核对云端资源并处理这条失败记录");
+      throw new Error("本地 PDF 已清理，请重新上传文件");
     updateDocument(id, {
       status: "uploaded",
-      stage: "等待恢复百炼索引",
-      ...(row.indexStep === "parse_failed" && !row.indexId ? { leaseId: "", fileId: "", indexStep: "upload" } : {}),
+      stage: "等待重新上传并建立百炼索引",
+      leaseId: "",
+      fileId: "",
+      indexId: "",
+      indexJobId: "",
       error: "",
     });
     setImmediate(() => void indexDocument(id));
@@ -963,7 +839,7 @@ export function createPdfWorkflow({
         updateDocument(row.id, {
           status: "failed",
           stage: "索引中断",
-          error: "本地待索引文件不存在，请先核对云端资源并处理这条记录",
+          error: "本地待索引文件不存在，请重新上传",
         });
       }
     }
@@ -1003,9 +879,7 @@ export function createPdfWorkflow({
     },
     rebuild,
     retry,
-    removeFailedDocument,
     resume,
     retrieveForLearning,
-    retrieveForPractice,
   };
 }
