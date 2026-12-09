@@ -1,6 +1,9 @@
 import { createUpdateTracker } from "./canvas/updates.mjs";
 import { canvasRoutes } from "./canvas/routes.mjs";
 import { reaAction } from "./rea.mjs";
+import { callModel, supportsNativeDeepSeek } from "./model-client.mjs";
+import { createSettings, checkSettingsRequest } from "./settings.mjs";
+import { generatePractice } from "./practice.mjs";
 import { createPdfWorkflow } from "./bailian-pdf.mjs";
 import {
   answerLearningQuestion,
@@ -20,11 +23,13 @@ import { sampleCourse } from "./seed.mjs";
 const root = path.dirname(fileURLToPath(import.meta.url)),
   data = process.env.DATA_DIR || path.join(root, "data");
 fs.mkdirSync(data, { recursive: true });
+const settings = createSettings(data);
 const db = new DatabaseSync(path.join(data, "app.sqlite"));
 db.exec(
   "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,body TEXT NOT NULL,created TEXT); CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,course TEXT,kind TEXT,detail TEXT,created TEXT); CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,title TEXT,due TEXT,done INTEGER)",
 );
 const config = {
+  protocol: process.env.LLM_PROTOCOL || "chat-completions",
   key: process.env.LLM_API_KEY || "",
   base: (process.env.LLM_BASE_URL || "https://api.deepseek.com").replace(
     /\/$/,
@@ -227,6 +232,7 @@ function verifyDeepseekResearch(result, startedAt) {
   };
 }
 async function deepseekResearch(title) {
+  if (!supportsNativeDeepSeek(config)) throw new Error("当前供应商不支持 DeepSeek 原生联网建课，请先确认调研计划，使用独立搜索服务建课");
   if (!config.key) throw new Error("请先在 .env 中填写 LLM_API_KEY 并重启服务");
   const startedAt = new Date().toISOString();
   const response = await fetch(config.base + "/chat/completions", {
@@ -346,37 +352,7 @@ function validate(c, sources) {
   return c;
 }
 async function llm(messages, json = false, model = config.model) {
-  if (!config.key) throw new Error("请先在 .env 中填写 LLM_API_KEY 并重启服务");
-  const r = await fetch(config.base + "/chat/completions", {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: "Bearer " + config.key,
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.4,
-      ...(json ? { response_format: { type: "json_object" } } : {}),
-    }),
-    signal: AbortSignal.timeout(120000),
-  });
-  if (!r.ok)
-    throw new Error(
-      "模型服务返回 HTTP " + r.status + "，请检查接口地址、模型和额度",
-    );
-  const x = await r.json();
-  const content = x.choices?.[0]?.message?.content;
-  if (typeof content !== "string") throw new Error("模型返回内容为空");
-  if (!json) return content;
-  try {
-    return JSON.parse(
-      content.replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, ""),
-    );
-  } catch {
-    throw new Error("模型未返回有效 JSON，请重试或更换支持 JSON 输出的模型");
-  }
+  return callModel(config, messages, json, model);
 }
 async function body(req) {
   let a = [],
@@ -482,6 +458,12 @@ const server = http.createServer(async (req, res) => {
       return await handleCanvas(req, res, url, server.address().port);
     }
     if (parts[0] === "api") {
+      if (url.pathname === "/api/settings") {
+        checkSettingsRequest(req, process.env.PORT || 8788);
+        if (req.method === "GET") return send(res, 200, settings.snapshot());
+        if (req.method === "POST") return send(res, 200, settings.save(await body(req)));
+        return send(res, 405, { error: "配置接口仅支持 GET 和 POST" });
+      }
       if (!["GET", "HEAD"].includes(req.method)) {
         const origin = req.headers.origin;
         if (origin && new URL(origin).host !== req.headers.host)
@@ -513,9 +495,12 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === "/api/status")
         return send(res, 200, {
           mode: config.key ? "live" : "demo",
+          settingsRestartRequired: settings.snapshot().restartRequired,
           model: config.model,
+          modelProtocol: config.protocol,
+          modelProvider: settings.snapshot().runningProfile.name,
           courseResearch: config.key
-            ? "deepseek-native-verified-search"
+            ? supportsNativeDeepSeek(config) ? "deepseek-native-verified-search" : "planned-verified-search"
             : "disabled",
           pdfTextbook: pdfWorkflow.enabled() ? "enabled" : "disabled",
           learningResearch: config.key ? "continuous-evidence-grounded" : "evidence-preview",
@@ -677,7 +662,7 @@ const server = http.createServer(async (req, res) => {
       if (parts[1] === "courses" && parts[2]) {
         let c = get(parts[2]);
         const action = parts[3];
-        if (["study", "interrupt", "attempt", "deepen"].includes(action)) {
+        if (["study", "interrupt", "attempt", "deepen", "practice-self-assessment"].includes(action)) {
           if (req.method !== "POST")
             return send(res, 405, { error: "需要POST" });
           return send(
@@ -685,6 +670,11 @@ const server = http.createServer(async (req, res) => {
             200,
             await reaAction({ action, b, c, save, get, llm, event }),
           );
+        }
+        if (action === "practice" && parts.length === 4) {
+          if (req.method !== "POST") return send(res, 405, { error: "需要POST" });
+          if (!config.key) throw new Error("请先配置 LLM_API_KEY 并重启服务");
+          return send(res, 200, await generatePractice({ course: c, lessonId: b.lesson, documentId: b.documentId, retrieve: pdfWorkflow.retrieveForPractice, llm, get, save, event }));
         }
         if (!action) {
           if (req.method === "DELETE") {
@@ -761,7 +751,9 @@ const server = http.createServer(async (req, res) => {
           return send(res, 405, { error: "研究证据接口方法不正确" });
         }
         if (action === "pdf-documents") {
-          if (parts[4] && parts[5] === "retry" && req.method === "POST")
+          if (parts.length === 5 && req.method === "DELETE")
+            return send(res, 200, pdfWorkflow.removeFailedDocument(c, parts[4]));
+          if (parts.length === 6 && parts[5] === "retry" && req.method === "POST")
             return send(res, 202, pdfWorkflow.retry(c, parts[4]));
           if (req.method === "GET" && !parts[4])
             return send(res, 200, pdfWorkflow.listDocuments(c));

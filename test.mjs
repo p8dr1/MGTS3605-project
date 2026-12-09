@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { sampleCourse } from "./seed.mjs";
+import vm from "node:vm";
 
 test("generated formulas accept outer delimiters without breaking KaTeX", async () => {
   await import("./public/math-utils.js");
@@ -63,8 +64,139 @@ test("course materials UI contains only Bailian PDF and preserves consent, progr
   assert.match(script, /原课程未修改/);
 });
 
+test("PDF document groups render counts, empty states, escaped errors and working actions", async () => {
+  const script = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
+  const nodes = new Map();
+  const bindings = new Map();
+  const events = [];
+  const element = () => ({ innerHTML: "", textContent: "", querySelectorAll: (selector) => bindings.get(selector) || [] });
+  for (const name of ["pdfDocumentList", "pdfJobList", "pdfLiveStatus"]) nodes.set(name, element());
+  const escapeHTML = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const context = vm.createContext({
+    el: (name) => nodes.get(name), escapeHTML,
+    serverMode: { pdfTextbook: "enabled" }, pdfActionPending: false,
+    lucide: { createIcons() {} },
+    retryPdfIndex: (id) => events.push(["retry", id]),
+    deleteFailedPdf: (id) => events.push(["delete", id]),
+    startPdfRebuild: (id) => events.push(["rebuild", id]),
+    openRebuiltCourse: (id) => events.push(["open", id]),
+  });
+  vm.runInContext(script.slice(script.indexOf("function formatPdfSize("), script.indexOf("function pdfWorkflowActive(")), context);
+  const docs = [
+    { id: "ready", name: "ready.pdf", bytes: 12, status: "ready", canRebuild: true },
+    { id: "working", name: "working.pdf", bytes: 12, status: "indexing", stage: "正在索引" },
+    { id: "queued", name: "queued.pdf", bytes: 12, status: "uploaded" },
+    { id: "failed", name: "failed.pdf", bytes: 12, status: "failed", error: '<script>alert("x")</script>' },
+  ];
+  for (const [selector, dataset] of [
+    ["[data-pdf-retry]", { pdfRetry: "failed" }],
+    ["[data-pdf-delete]", { pdfDelete: "failed" }],
+    ["[data-pdf-rebuild]", { pdfRebuild: "ready" }],
+    ["[data-pdf-open-course]", { pdfOpenCourse: "new-course" }],
+  ]) bindings.set(selector, [{ dataset, addEventListener: (_name, callback) => callback() }]);
+  context.renderPdfWorkflow(docs, [{ status: "completed", resultCourse: "new-course", progress: 100 }]);
+  const html = nodes.get("pdfDocumentList").innerHTML;
+  assert.match(html, /已上传文档（3）/);
+  assert.match(html, /上传失败文档（1）/);
+  const [uploaded, failed] = html.split('id="pdfFailedTitle"');
+  assert.match(uploaded, /ready\.pdf/);
+  assert.match(uploaded, /working\.pdf/);
+  assert.match(uploaded, /queued\.pdf/);
+  assert.doesNotMatch(uploaded, /failed\.pdf/);
+  assert.match(failed, /failed\.pdf/);
+  assert.match(failed, /&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(nodes.get("pdfJobList").innerHTML, /重建任务/);
+  assert.deepEqual(events, [["retry", "failed"], ["delete", "failed"], ["rebuild", "ready"], ["open", "new-course"]]);
+  assert.match(failed, /aria-label="删除失败文档"/);
+  assert.match(failed, /失败原因：/);
+  assert.match(failed, /建议处理：/);
+  assert.match(failed, /<details class="pdf-error-details"><summary>技术详情<\/summary>/);
+  assert.doesNotMatch(uploaded, /data-pdf-delete/);
+  context.renderPdfWorkflow([], []);
+  assert.match(nodes.get("pdfDocumentList").innerHTML, /已上传文档（0）/);
+  assert.match(nodes.get("pdfDocumentList").innerHTML, /上传失败文档（0）/);
+  assert.match(nodes.get("pdfDocumentList").innerHTML, /暂无已上传文档/);
+  assert.match(nodes.get("pdfDocumentList").innerHTML, /暂无上传失败文档/);
+});
+
+test("PDF failure reasons distinguish known errors without guessing unknown causes", async () => {
+  const script = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
+  const context = vm.createContext({});
+  vm.runInContext(script.slice(script.indexOf("function pdfFailureExplanation("), script.indexOf("function renderPdfWorkflow(")), context);
+  for (const [error, expected] of [
+    ["Code=Index.BailianIndexServiceOutOfCredit", /额度或余额不足/],
+    ["InvalidAccessKeyId.NotFound", /身份验证失败/],
+    ["Forbidden", /权限/],
+    ["PARSE_FAILED", /未能成功解析/],
+    ["SAFE_CHECK_FAILED", /安全检查/],
+    ["ETIMEDOUT", /超时/],
+    ["本地 PDF 已清理", /本地待处理文件缺失/],
+    ["mysterious response", /暂无法判断/],
+  ]) assert.match(context.pdfFailureExplanation({ error }).reason, expected);
+  const pending = context.pdfFailureExplanation({ error: "OutOfCredit", stage: "云端操作结果待核对，已暂停自动重试" });
+  assert.match(pending.reason, /额度/);
+  assert.match(pending.suggestion, /不要盲目重试/);
+});
+
+test("Failed PDF deletion confirms scope and refreshes only after successful deletion", async () => {
+  const script = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
+  const source = script.slice(script.indexOf("async function deleteFailedPdf("), script.indexOf("async function retryPdfIndex("));
+  for (const scenario of ["cancel", "success", "failure", "pending"]) {
+    const calls = [], notices = [], errors = [];
+    let refreshed = 0;
+    const context = vm.createContext({
+      pdfActionPending: scenario === "pending",
+      confirm: (message) => { assert.match(message, /不会删除百炼云端/); assert.match(message, /重复云资源/); return scenario !== "cancel"; },
+      endpoint: (value) => "/courses/course/" + value,
+      request: async (...args) => { calls.push(args); if (scenario === "failure") throw Error("delete denied"); },
+      showToast: (message) => notices.push(message), error: (error) => errors.push(error.message),
+      refreshPdfView: async () => { refreshed += 1; assert.equal(context.pdfActionPending, false); return { docs: [], jobs: [] }; },
+      pdfWorkflowActive: () => false, schedulePdfPoll() { throw Error("unexpected poll"); },
+    });
+    vm.runInContext(source, context);
+    const button = { disabled: false, isConnected: true };
+    await context.deleteFailedPdf("failed", button);
+    assert.equal(button.disabled, false);
+    assert.equal(calls.length, ["cancel", "pending"].includes(scenario) ? 0 : 1);
+    assert.equal(refreshed, scenario === "success" ? 1 : 0);
+    assert.equal(notices.length, scenario === "success" ? 1 : 0);
+    assert.equal(errors.length, scenario === "failure" ? 1 : 0);
+    if (calls.length) assert.deepEqual(calls[0], ["/courses/course/pdf-documents/failed", "DELETE"]);
+  }
+});
+
+test("PDF duplicate upload feedback preserves server messages and polls only active workflows", async () => {
+  const script = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
+  const source = script.slice(script.indexOf("async function uploadPdfTextbook("), script.indexOf("async function retryPdfIndex("));
+  for (const active of [false, true]) {
+    const nodes = { pdfFile: { files: [{ name: "same.pdf", size: 12 }], value: "file" }, pdfConsent: { checked: true }, pdfLiveStatus: { textContent: "" } };
+    const notices = [], polls = [];
+    const context = vm.createContext({
+      pdfActionPending: false, el: (name) => nodes[name], serverMode: {},
+      showToast: (text) => notices.push(text), endpoint: () => "/courses/course/pdf-documents",
+      fetch: async () => ({ ok: true, json: async () => ({ duplicate: true, message: "该文档已创建索引，无需重复上传。" }) }),
+      refreshPdfView: async () => ({ docs: [{ status: active ? "indexing" : "ready" }], jobs: [] }),
+      pdfWorkflowActive: (docs) => docs.some((doc) => doc.status === "indexing"),
+      schedulePdfPoll: (delay) => polls.push(delay), error: (err) => { throw err; },
+    });
+    vm.runInContext(source, context);
+    const button = { disabled: false, textContent: "", isConnected: true };
+    await context.uploadPdfTextbook(button);
+    assert.deepEqual(notices, ["该文档已创建索引，无需重复上传。"]);
+    assert.equal(nodes.pdfLiveStatus.textContent, notices[0]);
+    assert.equal(polls.length, active ? 1 : 0);
+    assert.equal(nodes.pdfFile.value, "");
+    assert.equal(nodes.pdfConsent.checked, false);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, "上传并开始索引");
+  }
+});
+
 async function start(data, overrides = {}) {
-  const child = spawn(process.execPath, ["server.mjs"], {
+  const mockBase = overrides.LLM_BASE_URL;
+  const preload = mockBase ? ['--import', 'data:text/javascript,' + encodeURIComponent(`const original = globalThis.fetch; globalThis.fetch = (url, options) => original(String(url).replace('https://api.deepseek.com', ${JSON.stringify(mockBase)}), options);`)] : [];
+  const child = spawn(process.execPath, [...preload, "server.mjs"], {
     cwd: import.meta.dirname,
     env: {
       ...process.env,
@@ -76,6 +208,7 @@ async function start(data, overrides = {}) {
       WORKSPACE_ID: "",
       BAILIAN_WORKSPACE_ID: "",
       ...overrides,
+      ...(mockBase ? { LLM_BASE_URL: "https://api.deepseek.com" } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
