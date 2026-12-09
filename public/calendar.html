@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>学习日历 · 学习助手</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/canvas-theme.css"><link rel="stylesheet" href="/canvas.css"><link rel="stylesheet" href="/calendar.css"><script defer src="/canvas-status.js"></script><script defer src="/calendar.js"></script></head>
+<body><header><div class="top"><a id="back" href="/">← 学习助手</a><span>上海交通大学 Canvas</span></div></header>
+<main><div class="intro"><div><p class="eyebrow">课程作业</p><h1>学习日历</h1></div><label class="courseFilter">课程<select id="filter" disabled><option>所有已导入课程</option></select></label></div>
+<p id="status" role="status">正在读取作业…</p>
+<section class="card month" aria-labelledby="monthTitle" hidden><div class="row"><div><h2 id="monthTitle"></h2><small id="count"></small></div>
+<div class="monthNav"><button id="prev" class="quiet" aria-label="上个月">‹</button><button id="today" class="quiet">今天</button><button id="next" class="quiet" aria-label="下个月">›</button></div></div>
+<p class="legend"><span class="statusDot submitted"></span>已提交 <span class="statusDot unsubmitted"></span>未提交<span id="unknownLegend" hidden> · 灰点表示状态待同步</span></p>
+<div class="week" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div><div id="days" class="days"></div></section>
+<section class="card" id="agenda" hidden><div class="row"><h2 id="agendaTitle"></h2><button class="quiet" id="allDays" hidden>查看整月</button></div><ul id="events"></ul></section>
+<section class="card" id="undated" hidden><h2>未设截止时间</h2><ul id="undatedEvents"></ul></section>
+</main></body></html>

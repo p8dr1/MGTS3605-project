@@ -23,7 +23,7 @@ async function request(path, method = "GET", data) {
     ...(data ? { body: JSON.stringify(data) } : {}),
   });
   const x = await r.json();
-  if (!r.ok) throw Error(x.error || "请求失败");
+  if (!r.ok) throw Object.assign(new Error(x.error || "请求失败"), {code:x.code});
   return x;
 }
 const endpoint = (action) => "/courses/" + activeCourse.id + "/" + action;
@@ -381,6 +381,14 @@ typewriteText = (element, text, done) => {
   };
   tick();
 };
+function canvasSourceHtml(source) {
+  const canvas = activeCourse?.canvas;
+  const file = canvas?.files.find(f => f.id === source?.fileId);
+  if (!file) return "";
+  const href = "/api/canvas/material/" + encodeURIComponent(canvas.id) + "/" + encodeURIComponent(file.id)
+    + (Number.isInteger(source.page) ? "#page=" + source.page : "");
+  return `<details class="mt-4 text-xs text-slate-600"><summary class="cursor-pointer font-semibold text-indigo-700">课件出处 · ${escapeHTML(source.locator)}</summary><p class="mt-2 whitespace-pre-wrap">${escapeHTML(source.excerpt)}</p><a class="text-indigo-700 underline" href="${href}" target="_blank" rel="noopener">查看课件 · ${escapeHTML(file.name)}</a></details>`;
+}
 function stepsFrom(slides) {
   const claimLabels = {
     supported: "已支持",
@@ -415,7 +423,7 @@ function stepsFrom(slides) {
       visualType: s.formula ? "formula-callout" : "",
       calloutLabel: "本节核心关系",
       calloutText: fullExplanation || "结合例子理解公式的条件与含义。",
-      researchEvidenceHtml,
+      researchEvidenceHtml: researchEvidenceHtml + canvasSourceHtml(s.canvasSource),
     };
   });
 }
@@ -479,7 +487,7 @@ function latestCourseVersions(courses) {
     .sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
 }
 async function refreshCourseList() {
-  savedCourses = latestCourseVersions(await request("/courses"));
+  savedCourses = latestCourseVersions(await request("/courses?view=cards"));
   el("savedCourses").innerHTML = savedCourses
     .map(
       (c) =>
@@ -517,14 +525,27 @@ function persistStudy(complete = false) {
     .catch(error);
   return studyQueue;
 }
-async function loadSavedCourse(id) {
+async function loadSavedCourse(id, requestedLesson) {
   try {
     if (pendingRequest) throw Error("请等待当前生成或追问完成");
     await persistStudy();
     await studyQueue;
     stopPlayback();
     loadingCourse = true;
-    activeCourse = await request("/courses/" + id);
+    const card = savedCourses.find(c => c.id === id);
+    if (card?.canvas && !requestedLesson) {
+      location.assign("/canvas.html?course=" + encodeURIComponent(card.canvas.id));
+      return;
+    }
+    const course = await request("/courses/" + id);
+    if (course.canvas && !course.units.some(u => u.id === requestedLesson)) {
+      location.assign("/canvas.html?course=" + encodeURIComponent(course.canvas.id));
+      return;
+    }
+    activeCourse = course;
+    const directory = el("canvasLessonDirectory");
+    directory.hidden = !course.canvas;
+    if (course.canvas) directory.href = "/canvas.html?course=" + encodeURIComponent(course.canvas.id);
     setPageView("course");
     el("currentCourseName").textContent = activeCourse.title;
     el("topicInput").value = activeCourse.title;
@@ -532,7 +553,7 @@ async function loadSavedCourse(id) {
     syncView();
     el("savedCourses").value = id;
     const unit =
-      activeCourse.lastLesson ||
+      requestedLesson || activeCourse.lastLesson ||
       activeCourse.defaultUnitId ||
       activeCourse.units[0].lessons[0].id;
     loadingCourse = false;
@@ -555,6 +576,10 @@ selectUnit = async (id, restore = false) => {
     appState.activeUnitId = id;
     const l = currentLesson();
     if (!l) throw Error("单元不存在");
+    if (activeCourse.canvas) {
+      history.replaceState(null, "", "/?" + new URLSearchParams({course:activeCourse.id,lesson:id}));
+      restore = true;
+    }
     el("lessonTitle").textContent = l.title;
     const state = activeCourse.study?.[id];
     appState.activeStage = restore ? state?.stage || "lecture" : "lecture";
@@ -786,7 +811,9 @@ renderQuiz = () => {
         .join("") +
       button("提交并查看解析", "submitQuiz(this)") +
       '<div id="attemptResult" class="mt-3 text-sm"></div>'
-    : '<p class="text-sm">本单元尚无题目，请点击「重生成本单元」。</p>';
+    : activeCourse?.canvas
+      ? '<p class="text-sm">这份课件的正文不足以生成更多独立选择题。可在「深度拆解」中对照原文自测。</p>'
+      : '<p class="text-sm">本单元尚无题目，请点击「重生成本单元」。</p>';
   renderMathInContainer(el("quizBody"));
 };
 function chooseAnswer(i, j, b) {
@@ -1021,6 +1048,13 @@ async function pollPdfWorkflow() {
   }
 }
 async function openMaterials() {
+  if (activeCourse.canvas) {
+    const {id,files} = activeCourse.canvas;
+    dialog('<h3 class="font-bold mb-3">已导入课件</h3><ul class="space-y-2 text-sm">' +
+      files.map(f => '<li><a class="text-indigo-700 underline" target="_blank" rel="noopener" href="/api/canvas/material/' +
+        encodeURIComponent(id) + '/' + encodeURIComponent(f.id) + '">' + escapeHTML(f.name) + '</a></li>').join("") + '</ul>');
+    return;
+  }
   const courseId = activeCourse.id;
   clearTimeout(pdfPollTimer);
   pdfModalCourseId = courseId;
@@ -1230,8 +1264,11 @@ window.addEventListener("DOMContentLoaded", async () => {
       serverMode.mode === "live"
         ? "服务端模型 · " + serverMode.model
         : "未配置模型 · 示范课";
-    await refreshCourseList();
-    await showCourseHome();
+    const params = new URLSearchParams(location.search);
+    if (/^canvas-[1-9]\d{0,15}$/.test(params.get("course") || "") && params.has("lesson")) {
+      await refreshCourseList();
+      await loadSavedCourse(params.get("course"),params.get("lesson"));
+    } else await showCourseHome();
     lucide.createIcons();
   } catch (e) {
     error(e);
@@ -1273,6 +1310,7 @@ async function showCourseHome() {
     }
     stopPlayback();
     activeCourse = null;
+    if (new URLSearchParams(location.search).has("lesson")) history.replaceState(null, "", "/");
     setPageView("home");
     await refreshCourseList();
     renderHomeCourses();
@@ -1285,11 +1323,8 @@ function renderHomeCourses() {
   el("homeCourseGrid").innerHTML =
     savedCourses
       .map((c, i) => {
-        const total = c.units.flatMap((u) => u.lessons).length * 4;
-        const done = Object.values(c.study || {}).reduce(
-          (n, s) => n + Object.values(s.stages || {}).filter(Boolean).length,
-          0,
-        );
+        const total = c.lessonCount * 4;
+        const done = c.completedStages;
         const pct = Math.round((done / Math.max(total, 1)) * 100);
         return (
           '<button data-open-course="' +
@@ -1303,22 +1338,23 @@ function renderHomeCourses() {
           ' p-5 flex items-center justify-between"><span class="text-3xl text-indigo-500">' +
           ["∑", "◇", "∫"][i % 3] +
           '</span><span class="text-xs bg-white/80 rounded-full px-3 py-1 text-slate-600">' +
-          (c.seedKey ? "内置示范课" : "我的课程") +
+          (c.canvas ? "Canvas 课程" : c.seedKey ? "内置示范课" : "我的课程") +
           '</span></div><div class="p-5 flex-1 w-full"><h3 class="font-bold text-base text-slate-900 mb-2">' +
           escapeHTML(c.title) +
           '</h3><p class="text-xs text-slate-500 mb-5 leading-relaxed">' +
-          c.units.length +
+          (c.canvas ? c.canvas.fileCount + " 份课件" + (c.unitCount ? " · " + c.unitCount + " 课" : "") : c.unitCount +
           " 个单元 · " +
           (c.description
             ? escapeHTML(c.description.slice(0, 90))
-            : "讲解、练习与一对一追问") +
+            : "讲解、练习与一对一追问")) +
+          (c.canvas ? '</p><span class="text-xs text-indigo-600 font-semibold">选择课次 →</span></div></button>' :
           '</p><div class="h-1 bg-slate-100 rounded-full overflow-hidden"><div class="h-full bg-indigo-500" style="width:' +
           pct +
           '%"></div></div><div class="flex justify-between text-xs mt-3"><span class="text-slate-400">学习进度 ' +
           pct +
           '%</span><span class="text-indigo-600 font-semibold">' +
           (done ? "继续学习" : "进入课程") +
-          "</span></div></div></button>"
+          "</span></div></div></button>")
         );
       })
       .join("") ||

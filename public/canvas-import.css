@@ -1,0 +1,39 @@
+#canvasImportDialog{box-sizing:border-box;width:min(600px,calc(100% - 28px));max-height:88dvh;margin:auto;overflow:auto;border:1px solid var(--canvas-tint-strong);border-radius:18px;padding:20px 24px;color:var(--canvas-ink);background:var(--canvas-surface);box-shadow:0 24px 70px var(--canvas-shadow)}
+#canvasImportDialog::backdrop{background:var(--canvas-backdrop)}
+#canvasImportDialog [hidden]{display:none}
+#canvasImportDialog header,#canvasImportDialog footer,#canvasFileControls{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#canvasImportDialog h2{font-size:20px;font-weight:700}
+#canvasImportClose{font-size:23px;width:36px;line-height:36px;color:var(--canvas-muted)}
+#canvasCourseSearch{width:100%;border:1px solid var(--canvas-field-line);border-radius:8px;padding:9px 12px;margin:10px 0}
+#canvasImportDialog .import-scroll{max-height:45dvh;overflow:auto;overscroll-behavior:contain}
+#canvasCourseChoices button,#canvasFileChoices label{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 6px;border-bottom:1px solid var(--canvas-line);overflow-wrap:anywhere}
+#canvasCourseChoices button{display:block}#canvasCourseChoices button:hover,#canvasFileChoices label:hover{background:var(--canvas-tint)}
+#canvasCourseChoices small,#canvasSelectedCount{color:var(--canvas-muted);font-size:12px}#canvasCourseChoices small{display:block}
+#canvasImportName{font-weight:600;margin:12px 0}#canvasFileControls{margin:10px 0}#canvasFileChoices input,#canvasAllFiles{accent-color:var(--canvas-primary)}
+#canvasImportStatus{font-size:14px;color:var(--canvas-muted)}#canvasImportStatus:not(:empty){margin:14px 0}
+#canvasImportDialog footer:not(:empty){margin-top:12px}
+#canvasImportDialog footer button{border:1px solid var(--canvas-line);border-radius:8px;padding:7px 13px;font-size:14px}
+#canvasImportConfirm{margin-left:auto;background:var(--canvas-primary);color:var(--canvas-surface)}#canvasImportDialog button:disabled{opacity:.5}
+
+#canvasTermHeading{font-size:13px;font-weight:600;color:var(--canvas-secondary);margin:0 0 6px}
+#canvasOtherTerms{border-top:1px solid var(--canvas-line);padding-top:8px}
+#canvasTermToggle{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;padding:7px 4px;color:var(--canvas-primary-hover);font-size:14px;font-weight:600}
+#canvasTermToggle::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 6px 4px}
+#canvasTermToggle[aria-expanded="true"]::after{transform:rotate(225deg);margin:4px 6px 0}
+#canvasTermPicker{display:flex;align-items:center;gap:10px;font-size:14px;margin:3px 0 6px}
+#canvasTermSelect{flex:1;min-width:0;padding:7px;border:1px solid var(--canvas-field-line);border-radius:7px;background:var(--canvas-surface)}
+
+#canvasUnbind{margin-left:auto;flex:none;border:1px solid var(--canvas-line);border-radius:7px;padding:5px 10px;font-size:13px;line-height:1.5;color:var(--canvas-muted);background:var(--canvas-surface)}
+#canvasUnbind:hover{border-color:var(--canvas-danger-line);color:var(--canvas-danger-text);background:var(--canvas-danger-tint)}
+#canvasImportClose{flex:none}
+#canvasBindingStep{margin:18px 0 8px;color:var(--canvas-secondary);font-size:14px}
+#canvasBind,#canvasVerify{display:block;width:fit-content;margin:14px 0 18px;padding:8px 16px;border-radius:8px;background:var(--canvas-primary);color:var(--canvas-surface);font-weight:600}
+#canvasTokenForm{margin-top:16px}
+#canvasTokenForm label{display:block;margin-bottom:6px;color:var(--canvas-body);font-weight:600}
+#canvasAccessToken{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--canvas-field-line);border-radius:8px}
+#canvasTokenHelp{margin:8px 0;color:var(--canvas-muted);font-size:13px}
+#canvasTokenHelp a{color:var(--canvas-primary-hover);text-decoration:underline}
+@media(max-width:420px){#canvasImportDialog{padding:16px}#canvasImportDialog header{gap:6px}#canvasImportDialog h2{font-size:18px}}
+
+#canvasImportDialog :focus-visible {outline:3px solid var(--canvas-focus);outline-offset:2px}
+#canvasImportDialog :is(#canvasBind,#canvasVerify,#canvasImportConfirm):not(:disabled):hover {background:var(--canvas-primary-hover)}

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -572,4 +573,259 @@ test("course creation rejects missing, malformed and fabricated unit sourceIds",
     assert.ok(path.basename(data).startsWith("rea-citation-test-"));
     await rm(data, { recursive: true, force: true });
   }
+});
+
+test("Canvas 解绑跨重启生效，验证成功后才可再次读取课程", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(),"canvas-binding-"));
+  const log = path.join(dir,"calls");
+  const runner = path.join(dir,"binding-python");
+  const env = {CANVAS_PYTHON:runner};
+  let app;
+  try {
+    await writeFile(runner, await readFile(new URL("./canvas/fixtures/binding-python.py",import.meta.url)), {mode:0o700});
+    app = await start(dir,env);
+    assert.deepEqual((await request("/canvas/binding")).data,{bound:false});
+    assert.equal((await request("/canvas/courses")).status,409);
+    assert.equal((await request("/canvas/connect","POST",{})).status,400);
+    const invalid = await request("/canvas/connect","POST",{token:"invalid-fixture"});
+    assert.match(invalid.data.error,/401/);
+    assert(!JSON.stringify(invalid.data).includes("invalid-fixture"));
+    assert.equal((await request("/canvas/binding")).data.bound,false);
+    await writeFile(path.join(dir,"forbidden"),"");
+    const forbidden = await request("/canvas/connect","POST",{token:"fixture-account-one"});
+    assert.match(forbidden.data.error,/403/);
+    assert(!(await readFile(log,"utf8")).includes("save"));
+    await rm(path.join(dir,"forbidden"));
+    const connected = await request("/canvas/connect","POST",{token:"fixture-account-one"});
+    assert.equal(connected.data.courses[0].id,"42");
+    await app.stop();
+    app = null;
+    app = await start(dir,env);
+    assert.equal((await request("/canvas/courses")).data[0].id,"42");
+    const course = {courseId:"42",selectedFileIds:[]};
+    assert.equal((await request("/canvas/import-course","POST",course)).status,200);
+    assert.equal((await request("/canvas/disconnect","POST",{})).status,200);
+    assert((await readFile(log,"utf8")).endsWith("delete\n"));
+    await app.stop();
+    app = null;
+    app = await start(dir,env);
+    assert.equal((await request("/canvas/binding")).data.bound,false);
+    const previousLog = await readFile(log,"utf8");
+    for (const [url, method] of [["courses","GET"],["catalog/42","GET"],["course-files/42","GET"],
+      ["import-course","POST"],["prepare","POST"],["check-updates","POST"]]) {
+      const result = await request("/canvas/"+url,method,method==="POST" ? course : undefined);
+      assert.equal(result.data.code,"CANVAS_UNBOUND");
+    }
+    assert.equal((await request("/canvas/learning-course","POST",course)).data.canvas.id,"42");
+    assert.equal(await readFile(log,"utf8"),previousLog);
+    assert.equal((await request("/canvas/connect","POST",{token:"fixture-account-two"})).data.bound,true);
+    assert.equal((await request("/canvas/courses")).data[0].id,"85");
+  } finally {
+    await app?.stop();
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test("导入后本机已有分析，跨月截止、作业附件与重新导入的勾选范围均同步",async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"canvas-calendar-"));
+  const db=new DatabaseSync(path.join(dir,"app.sqlite"));
+  db.exec("CREATE TABLE canvas_binding(id INTEGER PRIMARY KEY,bound INTEGER);INSERT INTO canvas_binding VALUES(1,1)");
+  let app;
+  try {
+    app=await start(dir,{SJTU_CANVAS_CLIENT:path.join(import.meta.dirname,"canvas/fixtures/homework-client.py")});
+    const course={courseId:"61",selectedFileIds:["1","3"]};
+    const imported=await request("/canvas/import-course","POST",course);
+    assert.equal(imported.data.assignmentCount,3);
+    assert.equal(db.prepare("select count(*) n from canvas_analyses").get().n,3);
+    const logs=()=>readFile(path.join(dir,"calls"),"utf8");
+    const before=await logs();
+    const entries=(await request("/canvas/course-work","POST",course)).data.assignments;
+    assert.deepEqual(entries.map(a=>a.id),["20","21","22","file-3"]);
+    assert(entries[2].locked && !entries[2].contextId);
+    const detail=(await request("/canvas/assignment-analysis/"+entries[0].contextId)).data;
+    assert.deepEqual(detail.materials.map(f=>f.name),["统计学讲义.md"]);
+    assert.deepEqual(detail.attachments.map(f=>f.name),["作业附件.txt"]);
+    assert.equal(detail.analysis.questions[0].knowledgePoints[0].citations[0].fileId,"1");
+    assert.equal(detail.analysis.questions[0].hints.length,3);
+    const calendar=async()=>(await request("/canvas/calendar")).data.courses[0].assignments;
+    assert.equal((await calendar()).find(a=>a.id==="file-3").dueAt,"2026-12-20");
+    assert.equal((await calendar()).find(a=>a.id==="21").dueAt,null);
+    assert.equal(await logs(),before);
+    await writeFile(path.join(dir,"change"),"");
+    const updates=await request("/canvas/check-updates","POST",course);
+    assert.equal(updates.data.pending.filter(e=>e.kind==="rescheduled").length,1);
+    assert.equal((await calendar())[0].dueAt,"2027-01-01T16:30:00Z");
+    const changed=(await request("/canvas/course-work","POST",course)).data.assignments;
+    assert.notEqual(changed[0].contextId,entries[0].contextId);
+    assert.equal(changed[1].contextId,entries[1].contextId);
+    await request("/canvas/import-course","POST",{...course,selectedFileIds:[]});
+    const filtered=(await request("/canvas/course-work","POST",course)).data.assignments;
+    assert(!filtered.some(a=>a.id==="file-3"));
+    assert.equal((await request("/canvas/assignment-analysis/"+filtered[0].contextId)).data.analysis.materialCount,0);
+    assert((await request("/canvas/disconnect","POST",{})).data.bound===false);
+    assert.equal((await request("/canvas/assignment-analysis/"+filtered[0].contextId)).status,200);
+  } finally {await app?.stop();db.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test("从更新气泡增量加入所选课件，保留学习进度、本地文件和其他未读事件",async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"canvas-add-updates-"));
+  const db=new DatabaseSync(path.join(dir,"app.sqlite"));
+  db.exec("CREATE TABLE canvas_binding(id INTEGER PRIMARY KEY,bound INTEGER);INSERT INTO canvas_binding VALUES(1,1)");
+  const post=(action,payload={})=>request("/canvas/"+action,"POST",{courseId:"61",...payload});
+  const add=(...fileIds)=>post("add-update-files",{fileIds});
+  let app;
+  try {
+    app=await start(dir,{SJTU_CANVAS_CLIENT:path.join(import.meta.dirname,"canvas/fixtures/homework-client.py")});
+    assert.equal((await post("import-course",{selectedFileIds:["1"]})).status,200);
+    const lesson=(await post("learning-course")).data.units[0].id;
+    assert.equal((await request("/courses/canvas-61/progress","POST",{lesson,done:true})).status,200);
+    const upload=await fetch("http://127.0.0.1:18788/api/canvas/upload/61?role=material",{method:"POST",
+      headers:{"Content-Type":"application/octet-stream","X-Filename":"notes.md"},body:"课堂笔记\n均值用于描述一组观测数据的集中趋势，可以用于比较不同样本。"});
+    assert.equal(upload.status,200);
+    const marker=path.join(dir,"new-files");
+    await writeFile(marker,"");
+    await writeFile(path.join(dir,"change"),"");
+    const pending=(await post("check-updates")).data.pending;
+    assert.deepEqual(pending.map(e=>[e.kind,e.after.id]),[["added","5"],["added","6"],["rescheduled","20"]]);
+    assert.equal((await add("2")).status,409);
+    assert.equal((await add()).status,400);
+    await rm(marker);
+    assert.notEqual((await add("5","6")).status,200);
+    const failed=(await post("learning-course")).data;
+    assert.equal(failed.canvas.files.length,2);
+    assert.deepEqual(failed.updates.pending,pending);
+    assert((await post("check-updates")).data.pending.filter(e=>e.kind==="added").every(e=>e.unavailable));
+    await writeFile(marker,"");
+    const fresh=(await post("check-updates")).data.pending;
+    const {data:result,status}=await add("5","5");
+    assert.equal(status,200,JSON.stringify(result));
+    assert.equal(result.addedCount,1);
+    const {canvas,units,updates}=result.directory;
+    assert.deepEqual(canvas.files.map(f=>f.name),["统计学讲义.md","抽样分布.md","notes.md"]);
+    assert(units.some(u=>u.sourceFileId==="5"));
+    assert.deepEqual(updates.pending,fresh.filter(e=>e.after.id!=="5"));
+    assert.equal((await request("/courses/canvas-61")).data.progress[lesson].done,true);
+    const row=(await post("course-work")).data.assignments[0];
+    const detail=(await request("/canvas/assignment-analysis/"+row.contextId)).data;
+    assert.deepEqual(new Set(detail.materials.map(f=>f.name)),new Set(canvas.files.map(f=>f.name)));
+    assert.equal((await add("5")).data.addedCount,0);
+    assert.equal((await post("check-updates")).data.found,0);
+    assert.equal((await add("6")).data.directory.updates.pending[0].kind,"rescheduled");
+  } finally {await app?.stop();db.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test("按所选版本替换已导入讲义，校验版本、保留笔记并更新课次和引用",async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"canvas-replace-"));
+  const db=new DatabaseSync(path.join(dir,"app.sqlite"));
+  db.exec("CREATE TABLE canvas_binding(id INTEGER PRIMARY KEY,bound INTEGER);INSERT INTO canvas_binding VALUES(1,1)");
+  const post=(action,body={})=>request("/canvas/"+action,"POST",{courseId:"61",...body});
+  const check=async()=>(await post("check-updates")).data;
+  const apply=(...eventIds)=>post("add-update-files",{eventIds});
+  const material=async id=>(await fetch("http://127.0.0.1:18788/api/canvas/material/61/"+id)).text();
+  const revise=mode=>writeFile(path.join(dir,"revision"),mode);
+  let app;
+  try {
+    app=await start(dir,{SJTU_CANVAS_CLIENT:path.join(import.meta.dirname,"canvas/fixtures/homework-client.py")});
+    await post("import-course",{selectedFileIds:["1"]});
+    const lesson=(await post("learning-course")).data.units[0].id;
+    await request("/courses/canvas-61/notes","POST",{lesson,text:"课上的笔记"});
+    const original=await material("1");
+    await revise("overwrite");
+    await writeFile(path.join(dir,"change"),"");
+    const first=await check();
+    assert.deepEqual(first.choices.map(c=>[c.previousId,c.fileId]),[["1","1"]]);
+    assert.equal(await material("1"),original);
+    const event=first.choices[0].eventId;
+    assert.equal(first.pending.find(e=>e.eventId===event).kind,"updated");
+    await revise("reupload");
+    assert.notEqual((await apply(event)).status,200);
+    assert.equal(await material("1"),original);
+    assert.equal((await post("learning-course")).data.updates.choices[0].eventId,event);
+    await revise("overwrite");
+    const overwritten=await apply(event);
+    assert.equal(overwritten.data.replacedCount,1,JSON.stringify(overwritten.data));
+    assert.equal(overwritten.data.addedCount,0);
+    assert.match(await material("1"),/样本中位/);
+    await revise("removed");
+    assert.equal((await check()).choices.length,0);
+    await revise("reupload");
+    await writeFile(path.join(dir,"new-files"),"");
+    const second=await check(), replacement=second.choices.find(c=>c.fileId==="7");
+    assert.equal(replacement.previousId,"1");
+    assert(!second.choices.some(c=>c.fileId==="2"));
+    assert.equal((await apply(event)).status,409);
+    const mixed=await apply(replacement.eventId,second.choices.find(c=>c.fileId==="5").eventId);
+    assert.equal(mixed.status,200,JSON.stringify(mixed.data));
+    const {directory,addedCount,replacedCount}=mixed.data;
+    assert.equal(addedCount,1);assert.equal(replacedCount,1);
+    assert.deepEqual(directory.canvas.files.map(f=>f.id),["7","5"]);
+    assert.deepEqual(directory.updates.choices.map(c=>c.fileId),["6"]);
+    assert(directory.updates.pending.some(e=>e.kind==="rescheduled"));
+    assert.match(await material("7"),/新版统计方法/);
+    const course=(await request("/courses/canvas-61")).data;
+    assert.equal(course.notes[lesson],"课上的笔记");
+    assert.equal(course.units.find(u=>u.id===lesson).sourceFileId,"7");
+    assert.match(JSON.stringify(course.units.find(u=>u.id===lesson).lessons),/新版统计方法/);
+    const work=(await post("course-work")).data.assignments[0];
+    const context=(await request("/canvas/context/"+work.contextId)).data;
+    assert.deepEqual(context.materials.map(f=>f.id),["7","5"]);
+    assert.match(JSON.stringify(context.materials[0].sections),/新版统计方法/);
+    assert.equal((await check()).found,0);
+  } finally {await app?.stop();db.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test("本地上传在离线课程中识别正文、更新资料并保留个人提交状态",async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"canvas-uploads-"));
+  const db=new DatabaseSync(path.join(dir,"app.sqlite"));
+  db.exec("CREATE TABLE canvas_binding(id INTEGER PRIMARY KEY,bound INTEGER);INSERT INTO canvas_binding VALUES(1,1)");
+  let app;
+  const course={courseId:"61",selectedFileIds:["1"]};
+  const list=async()=>(await request("/canvas/course-work","POST",course)).data.assignments;
+  const calendar=async()=>(await request("/canvas/calendar")).data.courses[0].assignments;
+  const upload=async(name,content,role="auto")=>{
+    const res=await fetch("http://127.0.0.1:18788/api/canvas/upload/61?role="+role,{method:"POST",
+      headers:{"Content-Type":"application/octet-stream","X-Filename":encodeURIComponent(name)},body:content});
+    return {status:res.status,...await res.json()};
+  };
+  try{
+    app=await start(dir,{SJTU_CANVAS_CLIENT:path.join(import.meta.dirname,"canvas/fixtures/homework-client.py")});
+    await request("/canvas/import-course","POST",course);
+    assert.equal((await list()).find(a=>a.id==="22").submitted,true);
+    assert.equal((await calendar()).find(a=>a.id==="20").submitted,false);
+    const calls=await readFile(path.join(dir,"calls"),"utf8");
+    const lecture=await upload("补充讲义.md","向量的方向\n余弦相似度用来衡量向量方向的一致性。向量的点积与夹角密切相关。");
+    assert.equal(lecture.role,"material",JSON.stringify(lecture));
+    const text="Q1. 说明余弦相似度。\n截止日期：2026年12月12日";
+    const task=await upload("课堂任务.txt",text);
+    assert.equal(task.role,"assignment",JSON.stringify(task));assert(task.assignmentId);
+    const extra=(await list()).find(a=>a.id===task.assignmentId);
+    const detail=(await request("/canvas/assignment-analysis/"+extra.contextId)).data;
+    assert.equal(detail.analysis.questions.length,1);assert(detail.materials.some(m=>m.name==="补充讲义.md"));
+    assert.equal(extra.submitted,false);assert.equal(extra.dueAt,"2026-12-12");
+    const again=await upload("课堂任务.txt",text);assert.equal(again.duplicate,true);
+    assert.equal((await upload("课堂任务.txt",text.replace("12日","14日"))).assignmentId,task.assignmentId);
+    assert.equal((await calendar()).find(a=>a.id===extra.id).dueAt,"2026-12-14");
+    assert.equal((await upload("空文件.txt","")).status,400);
+    assert.equal((await upload("异常.pdf","broken")).status,400);
+    assert.equal(await readFile(path.join(dir,"calls"),"utf8"),calls);
+    const sameAttachment=await upload("作业附件 (1).txt","Q1. 如何计算余弦相似度？\n请比较两个向量的方向。");
+    assert.equal(sameAttachment.assignmentId,"20");
+    const merged=(await list()).find(a=>a.id==="20");
+    assert.equal((await request("/canvas/assignment-analysis/"+merged.contextId)).data.analysis.questions.length,1);
+    const locked=await upload("往期作业.txt",text);
+    assert.equal(locked.assignmentId,"22");
+    assert.equal((await list()).find(a=>a.id==="22").localCopy,true);
+    await writeFile(path.join(dir,"change"),"");
+    await request("/canvas/check-updates","POST",course);
+    const after=await list();
+    assert.equal(after.find(a=>a.id==="20").submitted,true);
+    assert.equal(after.find(a=>a.id==="22").submitted,true);
+    assert(after.some(a=>a.id===extra.id));
+    await request("/canvas/import-course","POST",{...course,selectedFileIds:[]});
+    assert((await list()).some(a=>a.id===extra.id));
+    await request("/canvas/disconnect","POST",{});
+    const offline=await upload("线下练习.txt","Q1. 给出一个估计总体均值的例子。");
+    assert.equal(offline.role,"assignment",JSON.stringify(offline));
+    assert((await calendar()).some(a=>a.id===offline.assignmentId));
+  }finally{await app?.stop();db.close();await rm(dir,{recursive:true,force:true});}
 });

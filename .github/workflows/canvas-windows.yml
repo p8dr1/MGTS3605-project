@@ -1,0 +1,19 @@
+name: Windows Canvas portable test
+on:
+  push:
+    branches: ['codex/canvas-course-updates', 'codex/verify-windows-canvas']
+  pull_request:
+    branches: [main]
+    paths: ['canvas/**', 'tools/canvas/**', 'tools/windows/**', 'runtime/**', 'start.bat', '.github/workflows/canvas-windows.yml']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bind and import using the bundled desktop runtime
+        run: .\runtime\node.exe tools\windows\test-canvas.mjs
