@@ -1,0 +1,14 @@
+.courseFilter{min-width:180px}.courseFilter select{margin-bottom:0}.month .row{margin-bottom:16px}.month h2,.month p{margin:0}.monthNav{display:flex;gap:6px}.monthNav button{padding:4px 11px}
+.week,.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.week{border-block:1px solid var(--canvas-line);padding:7px 0;text-align:center;color:var(--canvas-muted);font-size:13px}
+.day{min-height:78px;min-width:0;border-bottom:1px solid var(--canvas-line);padding:5px}.day button{display:block;background:none;border:0;padding:4px 7px;color:var(--canvas-body);font-size:14px}.day button[aria-current=date]{font-weight:700;box-shadow:inset 0 0 0 1px var(--canvas-focus)}.day button[aria-pressed=true]{background:var(--canvas-primary);color:var(--canvas-surface)}
+.day a{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none;font-size:12px;padding:1px 5px;margin:2px 0;background:var(--canvas-tint);border-radius:4px;color:var(--canvas-primary-hover)}.day a:hover{text-decoration:underline}.day small{font-size:11px}
+#events,#undatedEvents{list-style:none;margin:12px 0 0;padding:0}.calendarEvent{border-top:1px solid var(--canvas-line);padding:10px 0;display:grid;grid-template-columns:minmax(115px,.35fr) minmax(0,1fr);gap:12px}.calendarEvent a{overflow-wrap:anywhere;font-weight:600}.calendarEvent time{font-variant-numeric:tabular-nums;color:var(--canvas-secondary)}.calendarEvent small{font-size:13px}
+@media(max-width:600px){.month{padding:14px}.day{min-height:43px;padding:2px}.day button{position:relative;width:100%;min-height:36px}.day a,.day small{display:none}.courseFilter{max-width:100%}.calendarEvent{grid-template-columns:1fr;gap:0}}
+
+.legend{display:flex;align-items:center;gap:6px;color:var(--canvas-secondary);font-size:13px;padding-bottom:10px}.legend .statusDot:not(:first-child){margin-left:10px}
+.statusDot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--canvas-muted);vertical-align:middle;flex:none}.statusDot.submitted{background:var(--canvas-success)}.statusDot.unsubmitted{background:var(--canvas-danger)}
+.day a .statusDot,.calendarEvent a .statusDot{margin-right:6px}.mobileDots{display:none}
+@media(max-width:600px){.mobileDots{display:flex;justify-content:center;gap:2px;flex-wrap:wrap}.mobileDots .statusDot{height:5px;width:5px}}
+
+.day button:not([aria-pressed=true]):hover {background:var(--canvas-tint);color:var(--canvas-primary-hover)}
+.day button[aria-pressed=true]:hover {background:var(--canvas-primary-hover);color:var(--canvas-surface)}

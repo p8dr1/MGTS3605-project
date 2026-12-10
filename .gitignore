@@ -1,0 +1,12 @@
+.env*
+!/.env.example
+.claude/
+/data/
+*.log
+*.sqlite-shm
+*.sqlite-wal
+
+/.canvas-local/
+/data/canvas/
+__pycache__/
+/tools/canvas/.keychain

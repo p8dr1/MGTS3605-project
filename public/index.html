@@ -1,0 +1,1121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SJTUKnow — 1对1 AI 课程与动态白板学习工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='white'/%3E%3C/svg%3E" />
+  
+  <!-- Tailwind CSS -->
+  <link rel="stylesheet" href="/assets/tailwind.css">
+  
+  <link rel="stylesheet" href="/canvas-theme.css"><link rel="stylesheet" href="/canvas-import.css">
+  <!-- Google Fonts: Inter & Noto Sans SC & JetBrains Mono -->
+  
+  
+  
+  
+  <!-- KaTeX for Mathematical Formula Rendering -->
+  <link rel="stylesheet" href="/vendor/katex.min.css">
+  <script defer src="/vendor/katex.min.js"></script>
+  <script defer src="/vendor/contrib/auto-render.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="/assets/lucide.js"></script>
+
+  <style>
+    /* Chapters use a nested reading path rather than flattening knowledge points. */
+    .chapter-card { border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; background: #fff; }
+    .chapter-selected { border-color: #6366f1; }
+    .chapter-heading { display: flex; align-items: center; gap: 2px; padding: 8px; background: #f8fafc; }
+    .chapter-selected .chapter-heading { background: #eef2ff; }
+    .chapter-toggle { min-width: 32px; min-height: 44px; color: #475569; }
+    .chapter-title { min-width: 0; flex: 1; text-align: left; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+    .chapter-title small { display: block; font-size: 11px; font-weight: 400; color: #64748b; margin-top: 3px; }
+    .chapter-edit { min-width: 44px; min-height: 44px; font-size: 11px; color: #4338ca; }
+    .chapter-lesson { margin: 0 12px; padding: 12px 0; border-top: 1px solid #e2e8f0; }
+    .chapter-lesson-title { text-align: left; width: 100%; min-height: 32px; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+    .chapter-lesson-active .chapter-lesson-title { color: #4338ca; }
+    .chapter-stages { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; margin-top: 6px; }
+    .chapter-stages button { min-height: 36px; border-radius: 6px; background: #f1f5f9; color: #475569; font-size: 11px; }
+    .chapter-stages .stage-active { background: #4f46e5; color: #fff; }
+    .chapter-materials { padding: 10px 12px; width: 100%; min-height: 44px; font-size: 12px; text-align: left; color: #4338ca; border-top: 1px solid #e2e8f0; }
+    .chapter-no-lessons { padding: 12px; font-size: 12px; color: #64748b; line-height: 1.7; }
+    .chapter-input { display: block; width: 100%; min-height: 44px; padding: 10px 12px; margin: 8px 0 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }
+    .chapter-empty { max-width: 580px; margin: 48px auto; padding: 28px; border-left: 3px solid #6366f1; background: #fff; }
+    .chapter-empty h3 { font-size: 20px; font-weight: 650; margin-bottom: 12px; }
+    .chapter-empty p { font-size: 14px; line-height: 1.8; color: #475569; margin-bottom: 20px; }
+    .chapter-pdf-selection { display: grid; gap: 10px; margin: 14px 0; font-size: 13px; }
+    .chapter-pdf-selection label, .chapter-document-check { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+    .chapter-pdf-selection input, .chapter-document-check input { width: 18px; height: 18px; flex-shrink: 0; }
+    .chapter-doc-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+    .chapter-doc-heading > span { white-space: nowrap; color: #475569; font-size: 11px; }
+    .course-history-list article { padding: 16px 0; border-bottom: 1px solid #e2e8f0; }
+    .course-history-list h4 { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+    .course-history-list p { font-size: 12px; color: #64748b; margin: 8px 0; }
+    [data-requires-lesson]:disabled { opacity: .45; cursor: not-allowed; }
+    .chapter-card button:focus-visible, .chapter-input:focus-visible, .chapter-pdf-selection input:focus-visible { outline: 2px solid #4f46e5; outline-offset: 2px; }
+    @media (max-width: 640px) { .chapter-empty { margin: 20px 12px; padding: 20px; } .chapter-doc-heading { align-items: flex-start; flex-direction: column; } }
+    @media (prefers-reduced-motion: reduce) { .chapter-card { transition: none; } }
+    :root {
+      --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: #f8fafc;
+      color: #0f172a;
+      overflow-x: hidden;
+    }
+
+    /* 暖白点阵白板背景 */
+    .dot-grid-canvas {
+      background-color: #fdfdfc;
+      background-image: radial-gradient(#cbd5e1 1.15px, transparent 1.15px);
+      background-size: 22px 22px;
+    }
+
+    /* 板书卡片渐入动画 */
+    @keyframes boardSlideIn {
+      0% {
+        opacity: 0;
+        transform: translateY(16px) scale(0.985);
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .board-block-enter {
+      animation: boardSlideIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* 正在书写的光标闪烁 */
+    @keyframes cursorBlink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    .typing-cursor::after {
+      content: "▋";
+      display: inline-block;
+      margin-left: 3px;
+      color: #4f46e5;
+      animation: cursorBlink 0.9s infinite;
+    }
+
+    /* 状态呼吸灯 */
+    @keyframes pulseRing {
+      0% { transform: scale(0.85); opacity: 0.8; }
+      70% { transform: scale(1.8); opacity: 0; }
+      100% { transform: scale(1.8); opacity: 0; }
+    }
+    .status-pulse::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background-color: currentColor;
+      animation: pulseRing 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+    }
+
+    /* 自定义细滚动条 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    .katex-display {
+      margin: 0.65em 0 !important;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+
+    /* 检索来源：编号、标题、摘要与直接外链 */
+    #workModal {
+      max-height: calc(100dvh - 32px);
+      overflow: auto;
+    }
+    .research-sources-trigger {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .research-source-intro {
+      margin: 0 0 16px;
+      color: #475569;
+      font-size: 12px;
+      line-height: 1.7;
+      user-select: text;
+    }
+    .research-source-list {
+      max-height: 62vh;
+      overflow-y: auto;
+      border-top: 1px solid #e2e8f0;
+    }
+    .research-source-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px 16px;
+      padding: 18px 0;
+      border-bottom: 1px solid #e2e8f0;
+      user-select: text;
+    }
+    .research-source-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+      color: #64748b;
+      font-size: 11px;
+    }
+    .research-source-id {
+      color: #4f46e5;
+      font-family: var(--font-mono);
+      font-weight: 700;
+    }
+    .research-source-title {
+      margin: 0;
+      color: #0f172a;
+      font-size: 14px;
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+    }
+    .research-source-host,
+    .research-source-snippet {
+      margin: 6px 0 0;
+      color: #475569;
+      font-size: 12px;
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    .research-source-evidence {
+      margin: 8px 0 0;
+      padding: 12px;
+      max-height: 280px;
+      overflow: auto;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 12px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      user-select: text;
+    }
+    .pdf-workflow-section {
+      border-top: 1px solid #e2e8f0;
+      margin-top: 20px;
+      padding-top: 20px;
+    }
+    .practice-controls, .practice-question, .practice-answer {
+      margin: 12px 0;
+      padding: 16px;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+    .practice-controls { background: #eef2ff; }
+    .practice-question h4, .practice-answer h4 { font-weight: 700; margin-bottom: 10px; }
+    .practice-select, .practice-written, .practice-rubric select {
+      display: block;
+      width: 100%;
+      min-height: 44px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 10px;
+      background: white;
+      margin: 8px 0;
+    }
+    .practice-written { resize: vertical; }
+    .practice-option { display: block; width: 100%; text-align: left; border: 1px solid #cbd5e1; padding: 12px; border-radius: 10px; margin: 8px 0; min-height: 44px; }
+    .practice-generate, .practice-save-assessment { padding: 10px 14px; border-radius: 10px; }
+    .practice-save-assessment { background: #4f46e5; color: white; }
+    .practice-source { font-size: 12px; margin-top: 12px; }
+    .practice-source summary { min-height: 44px; cursor: pointer; display: flex; align-items: center; color: #4338ca; }
+    .practice-rubric { display: block; margin-top: 12px; font-size: 13px; }
+    .pdf-document-group {
+      margin-top: 20px;
+      padding: 16px;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      min-width: 0;
+    }
+    .pdf-document-group-title {
+      margin: 0 0 4px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .pdf-document-empty {
+      margin: 0;
+      padding: 12px 0;
+      font-size: 12px;
+      color: #64748b;
+    }
+    .pdf-document-item,
+    .pdf-job-item {
+      padding: 14px 0;
+      border-bottom: 1px solid #e2e8f0;
+      overflow-wrap: anywhere;
+      user-select: text;
+    }
+    .pdf-document-item:last-child,
+    .pdf-job-item:last-child {
+      border-bottom: 0;
+    }
+    .pdf-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      max-width: 100%;
+      min-height: 44px;
+      padding: 10px 16px;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      background: #fff;
+      color: #334155;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.6;
+      text-align: center;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+    }
+    .pdf-action:hover:not(:disabled) { background: #f8fafc; }
+    .pdf-action:disabled { opacity: .6; cursor: not-allowed; }
+    .pdf-upload-primary, .pdf-rebuild-primary { border-color: transparent; }
+    #chapterDocumentList { margin-top: 20px; }
+    #chapterGenerateButton { margin-top: 20px; }
+    #chapterJobList:not(:empty) { margin-top: 16px; }
+    #chapterPdfFile { min-height: 48px; font-size: 13px; }
+    #chapterPdfFile::file-selector-button {
+      margin-right: 12px;
+      padding: 6px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #334155;
+      cursor: pointer;
+    }
+    .chapter-document-check { min-width: 0; line-height: 1.7; }
+    .chapter-document-check span { min-width: 0; overflow-wrap: anywhere; }
+    .chapter-document-meta { margin-top: 6px; }
+    .chapter-document-stage { margin-top: 8px; font-size: 12px; line-height: 1.7; color: #475569; }
+    @media (max-width: 640px) {
+      #chapterUploadButton, #chapterAssociateButton, #chapterGenerateButton { width: 100%; }
+      #chapterPdfFile { min-width: 0; }
+    }
+    .pdf-delete-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      border: 1px solid #fecaca;
+      border-radius: 12px;
+      color: #b91c1c;
+      background: #fff;
+    }
+    .pdf-delete-action:hover { background: #fef2f2; }
+    .pdf-failure-hint {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #fff7ed;
+      color: #9a3412;
+      font-size: 12px;
+      line-height: 1.7;
+    }
+    .pdf-error-details { margin-top: 8px; }
+    .pdf-error-details summary {
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+      font-size: 12px;
+      color: #64748b;
+    }
+    .pdf-upload-primary,
+    .pdf-rebuild-primary,
+    .pdf-upload-primary:hover,
+    .pdf-rebuild-primary:hover,
+    .pdf-upload-primary:focus-visible,
+    .pdf-rebuild-primary:focus-visible {
+      color: #fff !important;
+    }
+    .pdf-upload-primary,
+    .pdf-rebuild-primary {
+      background-color: #4f46e5 !important;
+      box-shadow: 0 1px 2px rgb(79 70 229 / 24%);
+      transition: background-color 160ms ease-out, opacity 160ms ease-out;
+    }
+    .pdf-upload-primary:hover:not(:disabled),
+    .pdf-rebuild-primary:hover:not(:disabled) { background-color: #4338ca !important; }
+    .pdf-upload-primary:disabled,
+    .pdf-rebuild-primary:disabled {
+      background-color: #6366f1 !important;
+      color: #fff !important;
+      opacity: .7;
+      cursor: not-allowed;
+    }
+    .course-generation-progress {
+      margin-top: 16px;
+      padding: 16px;
+      border: 1px solid #c7d2fe;
+      border-radius: 14px;
+      background: #f5f7ff;
+    }
+    .course-generation-progress[hidden] { display: none; }
+    .course-generation-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      color: #312e81;
+      font-size: 13px;
+    }
+    .course-generation-heading strong { flex: 1 1 220px; }
+    .course-generation-spinner {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      border: 2px solid #c7d2fe;
+      border-top-color: #4f46e5;
+      border-radius: 50%;
+      animation: courseGenerationSpin .8s linear infinite;
+    }
+    .course-generation-progress[data-status="completed"] .course-generation-spinner,
+    .course-generation-progress[data-status="failed"] .course-generation-spinner { display: none; }
+    @keyframes courseGenerationSpin { to { transform: rotate(360deg); } }
+    .course-generation-steps {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+      margin: 14px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .course-generation-step {
+      min-width: 0;
+      padding: 8px 4px;
+      border-radius: 9px;
+      background: #fff;
+      color: #64748b;
+      text-align: center;
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    .course-generation-step span {
+      display: block;
+      width: 20px;
+      height: 20px;
+      margin: 0 auto 4px;
+      border-radius: 50%;
+      background: #e2e8f0;
+      color: #475569;
+      font-weight: 700;
+      line-height: 20px;
+    }
+    .course-generation-step[data-state="active"] { background: #e0e7ff; color: #4338ca; font-weight: 700; }
+    .course-generation-step[data-state="active"] span { background: #4f46e5; color: #fff; }
+    .course-generation-step[data-state="completed"] { color: #047857; }
+    .course-generation-step[data-state="completed"] span { background: #059669; color: #fff; }
+    .course-generation-step[data-state="failed"] { background: #fee2e2; color: #b91c1c; }
+    .course-generation-step[data-state="failed"] span { background: #dc2626; color: #fff; }
+    .course-generation-detail {
+      margin: 10px 0 0;
+      color: #475569;
+      font-size: 12px;
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 480px) {
+      .course-generation-progress { padding: 12px; }
+      .course-generation-steps { gap: 3px; }
+      .course-generation-step { padding: 7px 2px; font-size: 10px; }
+    }
+    .pdf-action:focus-visible,
+    .research-source-evidence:focus-visible {
+      outline: 2px solid #4f46e5;
+      outline-offset: 3px;
+    }
+    .research-source-link {
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      align-self: center;
+      gap: 6px;
+      color: #4f46e5;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .research-source-link:hover {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+    .research-source-link:focus-visible,
+    .unit-source-link:focus-visible,
+    .research-sources-trigger:focus-visible {
+      outline: 2px solid #4f46e5;
+      outline-offset: 3px;
+    }
+    .unit-source-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding: 0 12px 10px;
+      color: #64748b;
+      font-size: 11px;
+    }
+    .unit-source-link {
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      color: #4f46e5;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .unit-source-link:hover {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+    #apiModeBadge,
+    #mobileMenuBtn,
+    button[onclick="toggleMobileChat()"] {
+      min-height: 44px;
+      min-width: 44px;
+    }
+    #apiModeLabel {
+      max-width: 160px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    @media (max-width: 639px) {
+      #apiModeLabel,
+      #brandHeaderBadge {
+        display: none;
+      }
+    }
+    .research-action-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .research-action,
+    .research-scope-select,
+    .evidence-review-action,
+    .plan-review-action {
+      min-height: 44px;
+      cursor: pointer;
+    }
+    .research-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      background: #fff;
+      color: #475569;
+      font-size: 11px;
+      line-height: 1.35;
+      transition: background-color 160ms ease-out, color 160ms ease-out;
+    }
+    .research-action:hover { background: #eef2ff; color: #4338ca; }
+    .research-action:focus-visible,
+    .research-scope-select:focus-visible,
+    .evidence-review-action:focus-visible,
+    .plan-review-action:focus-visible,
+    .research-claim summary:focus-visible,
+    .research-log summary:focus-visible {
+      outline: 2px solid #4f46e5;
+      outline-offset: 2px;
+    }
+    .research-scope-select {
+      width: 100%;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      background: #f8fafc;
+      padding: 6px 10px;
+      color: #334155;
+      font-size: 12px;
+    }
+    .research-answer-meta {
+      margin: 8px 0;
+      color: #64748b;
+      font-size: 10px;
+      line-height: 1.6;
+    }
+    .research-claim {
+      margin-top: 8px;
+      border-top: 1px solid #e2e8f0;
+      padding-top: 8px;
+    }
+    .research-claim summary,
+    .research-log summary {
+      min-height: 44px;
+      cursor: pointer;
+      color: #334155;
+      font-size: 11px;
+      line-height: 1.55;
+      user-select: text;
+    }
+    .claim-status {
+      display: inline-block;
+      margin-right: 5px;
+      font-weight: 700;
+    }
+    .claim-supported { color: #047857; }
+    .claim-partial { color: #a16207; }
+    .claim-disputed { color: #b91c1c; }
+    .claim-insufficient { color: #64748b; }
+    .research-evidence-snippet {
+      margin: 6px 0;
+      padding: 10px;
+      border-radius: 10px;
+      background: #f8fafc;
+      color: #475569;
+      font-size: 11px;
+      line-height: 1.7;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      user-select: text;
+    }
+    .research-evidence-snippet a { color: #4f46e5; text-decoration: underline; }
+    .research-log {
+      margin-top: 10px;
+      border-top: 1px solid #e2e8f0;
+      color: #64748b;
+      font-size: 11px;
+    }
+    .research-operation {
+      padding: 7px 0;
+      border-bottom: 1px solid #f1f5f9;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+      user-select: text;
+    }
+    .plan-step,
+    .evidence-center-item {
+      padding: 16px 0;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .plan-step input,
+    .plan-step textarea {
+      width: 100%;
+      border: 1px solid #dbe2ea;
+      border-radius: 10px;
+      background: #f8fafc;
+      padding: 10px;
+      color: #0f172a;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .plan-step label { display: block; margin: 8px 0 5px; color: #475569; font-size: 12px; }
+    .plan-step label.flex { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+    .plan-step label.flex input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      margin: 0;
+      padding: 0;
+    }
+    .evidence-review-action,
+    .plan-review-action {
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .evidence-review-action:disabled,
+    .plan-review-action:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+    .evidence-selection-bar {
+      position: sticky;
+      top: -24px;
+      z-index: 2;
+      margin: 0 0 4px;
+      padding: 12px 0;
+      border-bottom: 1px solid #e2e8f0;
+      background: #fff;
+    }
+    .evidence-select-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      color: #334155;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .evidence-select-label input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      flex: 0 0 auto;
+      margin: 0;
+      accent-color: #4f46e5;
+      cursor: pointer;
+    }
+    .evidence-select-label input[type="checkbox"]:disabled {
+      cursor: not-allowed;
+      opacity: .4;
+    }
+    .evidence-item-select {
+      margin: 0 0 6px;
+    }
+    @media (max-width: 480px) {
+      .research-action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .research-source-item {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .research-source-link {
+        justify-self: start;
+      }
+    }
+    .settings-modal { width: min(100%, 680px); max-height: 90vh; overflow-y: auto; padding: 24px; overflow-wrap: anywhere; }
+    .settings-close { float: right; min-width: 44px; min-height: 44px; }
+    .provider-list { display: grid; gap: 10px; }
+    .provider-card, .provider-editor { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; overflow-wrap: anywhere; min-width: 0; }
+    .provider-card p, .provider-card small { font-size: 12px; color: #64748b; }
+    .provider-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .provider-actions button { min-height: 40px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px 10px; font-size: 12px; }
+    .provider-actions button:disabled { opacity: .5; }
+    .provider-editor { margin-top: 12px; background: #f8fafc; }
+    .settings-group { border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin: 16px 0; min-width: 0; }
+    .settings-group legend, .settings-group summary { font-weight: 700; font-size: 14px; cursor: pointer; }
+    .settings-field { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; font-size: 13px; min-width: 0; }
+    .settings-field input:not([type="checkbox"]), .settings-field select { width: 100%; min-width: 0; min-height: 44px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: white; }
+    .settings-check { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 12px; }
+    .settings-help, .settings-field small { font-size: 12px; line-height: 1.7; color: #64748b; }
+    .settings-notice { background: #eef2ff; color: #3730a3; border-radius: 8px; padding: 12px; margin: 12px 0; font-size: 12px; line-height: 1.7; }
+    .settings-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+    .settings-actions button { padding: 8px 16px; border-radius: 10px; }
+    .settings-message { font-size: 13px; color: #9a3412; line-height: 1.7; }
+    .settings-modal :focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+  </style>
+</head>
+<body data-view="home" class="h-screen flex flex-col overflow-hidden select-none sm:select-auto">
+
+  <!-- ==================== 顶部全局导航栏 + 学习状态监视器 ==================== -->
+  <header class="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between shrink-0 z-20 shadow-2xs">
+    <div class="flex items-center gap-3">
+      <!-- 移动端侧边栏切换 -->
+      <button id="mobileMenuBtn" onclick="toggleMobileSidebar()" class="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100">
+        <i data-lucide="menu" class="w-5 h-5"></i>
+      </button>
+      
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold shadow-xs">
+          <i data-lucide="sparkles" class="w-4 h-4"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-slate-900 tracking-tight text-base">SJTUKnow</span>
+            <span id="brandHeaderBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">SJTUKnow 学习工作台</span>
+          </div>
+          <p class="text-[11px] text-slate-500 hidden sm:block">你想学什么，都可以把它变成一门 1对1 AI Course</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 中央学习 Agent 实时状态指示器 -->
+    <div class="hidden md:flex items-center bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 gap-1" id="stateBar">
+      <div id="state-reason" class="state-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all text-slate-500">
+        <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+        <span>Reason: 课程规划</span>
+      </div>
+      <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400"></i>
+      <div id="state-execute" class="state-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all bg-white text-indigo-700 shadow-2xs border border-indigo-100">
+        <span class="relative w-2 h-2 rounded-full bg-indigo-600 text-indigo-600 status-pulse"></span>
+        <span>Execute: 分步板书</span>
+      </div>
+      <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400"></i>
+      <div id="state-adapt" class="state-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all text-slate-500">
+        <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+        <span>Adapt: 打断响应</span>
+      </div>
+    </div>
+
+    <!-- 右侧模式切换与快捷操作 -->
+    <div class="flex items-center gap-2">
+      <button type="button" id="taskStatusButton" onclick="openTaskStatus()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-700 hover:bg-slate-50" aria-live="polite">任务状态</button>
+      <button onclick="openApiModal()" id="apiModeBadge" aria-label="配置模型、搜索与百炼服务" title="配置模型、搜索与百炼服务" class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer">
+        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+        <span id="apiModeLabel">内置零消耗演示 (Mock)</span>
+        <i data-lucide="settings-2" class="w-3.5 h-3.5 ml-0.5"></i>
+      </button>
+
+      <!-- 移动端右侧问答抽屉切换 -->
+      <button onclick="toggleMobileChat()" class="xl:hidden p-2 rounded-xl bg-indigo-50 text-indigo-600 hover:bg-indigo-100 relative">
+        <i data-lucide="message-square-plus" class="w-5 h-5"></i>
+      </button>
+    </div>
+  </header>
+
+  <main id="courseHome" class="flex-1 overflow-y-auto bg-slate-50">
+    <div class="max-w-6xl mx-auto px-5 sm:px-10 py-10">
+      <div class="mb-8"><p class="text-xs font-bold tracking-widest text-indigo-500 mb-2">YOUR LEARNING SPACE</p><h1 class="text-3xl font-bold text-slate-900">每一次好奇，都值得学懂。</h1><p class="mt-3 text-slate-500 text-sm">创建一门新课程，或者回到上一次的探索。</p></div>
+      <section class="bg-white rounded-2xl border border-indigo-100 p-6 shadow-sm mb-10">
+        <h2 class="text-lg font-bold mb-3">创建课程</h2><label for="homeTopic" class="text-sm text-slate-500">告诉老师你想学什么，以及你的基础和学习目标</label>
+        <textarea id="homeTopic" rows="3" class="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm outline-none focus:border-indigo-400" placeholder="例如：微分几何入门。我学过高等数学，想用几何直觉理解曲率与曲面，分为三个单元。"></textarea>
+        <div class="mt-4 flex flex-wrap gap-4 items-center justify-between">
+          <button type="button" id="openCanvasImport" aria-haspopup="dialog" class="inline-flex px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">从Canvas导入</button>
+          <button type="button" onclick="openBlankCourseEditor()" class="px-5 py-2.5 rounded-xl border border-indigo-300 text-indigo-700 text-sm font-semibold">创建空白课程，手工建章</button>
+          <button id="homeCreateBtn" onclick="createFromHome()" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">生成课程</button>
+        </div>
+        <p id="homeCreateStatus" role="status" class="text-xs text-slate-500"></p>
+        <div id="courseGenerationProgress" class="course-generation-progress" data-status="running" hidden role="status" aria-live="polite" aria-atomic="true">
+          <div class="course-generation-heading"><span class="course-generation-spinner" aria-hidden="true"></span><strong id="courseGenerationStage">正在准备课程生成</strong><span id="courseGenerationStep">阶段 1/5</span></div>
+          <ol class="course-generation-steps" aria-label="课程生成阶段">
+            <li class="course-generation-step" data-course-generation-step="1"><span>1</span>网页调研</li>
+            <li class="course-generation-step" data-course-generation-step="2"><span>2</span>整理报告</li>
+            <li class="course-generation-step" data-course-generation-step="3"><span>3</span>生成课程</li>
+            <li class="course-generation-step" data-course-generation-step="4"><span>4</span>校验引用</li>
+            <li class="course-generation-step" data-course-generation-step="5"><span>5</span>保存课程</li>
+          </ol>
+          <p id="courseGenerationDetail" class="course-generation-detail">开始后会显示后端实际执行的阶段。</p>
+        </div>
+      </section>
+      <div class="flex items-center justify-between mb-5"><h2 class="text-xl font-bold">已创建课程 <span id="homeCourseCount" class="text-sm text-slate-400 font-normal"></span></h2><div class="flex flex-wrap gap-4 items-center"><button type="button" onclick="openCourseHistory('')" class="text-sm text-indigo-700 font-semibold">全部课程与历史版本</button><a class="text-sm text-indigo-700 font-semibold" href="/calendar.html">学习日历</a></div></div>
+      <div id="homeCourseGrid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+    </div>
+  </main>
+  <!-- ==================== 主三栏工作区 ==================== -->
+  <div id="courseWorkspace" hidden class="flex-1 flex overflow-hidden relative">
+    
+    <!-- ==================== 左侧栏：Craft Courses 课程搭建与普适课程切换 ==================== -->
+    <aside id="leftSidebar" class="fixed inset-y-14 left-0 z-30 w-80 bg-white border-r border-slate-200 flex flex-col transform -translate-x-full lg:translate-x-0 lg:static transition-transform duration-200 ease-out shrink-0">
+      
+      <!-- 建课与通识课切换区 -->
+      <div class="p-4 border-b border-slate-100 bg-slate-50/70">
+        <button onclick="showCourseHome()" class="text-xs text-indigo-600 mb-3">‹ 返回全部课程</button>
+        <a id="canvasLessonDirectory" class="text-xs text-indigo-600 mb-3 ml-2" hidden>课次与课件</a>
+        <p id="snapshotNotice" hidden class="text-xs text-amber-800 mt-2">当前为 Canvas 自动快照：只读预览，不保存学习进度、笔记或模型操作。<a id="snapshotChaptersLink" class="underline" href="/">进入我的章节学习并保留进度</a></p>
+        <h2 id="currentCourseName" class="text-sm font-bold text-slate-800 leading-relaxed"></h2>
+        <p id="courseVersionBadge" class="text-[11px] text-slate-500 mt-1"></p>
+        <button type="button" onclick="openCourseHistory()" class="text-xs text-indigo-600 mt-2">查看历史版本</button>
+        <button type="button" id="enableChapterButton" onclick="enableChapterMode()" class="text-xs text-indigo-600 mt-2 ml-2" hidden>启用章节模式</button>
+        <div class="flex flex-wrap gap-3 text-xs text-indigo-600 mt-3">
+          <button type="button" id="researchSourcesBtn" onclick="openResearchSources()" class="research-sources-trigger" aria-haspopup="dialog" title="查看本课程检索到的全部参考资料">
+            <i data-lucide="link-2" class="w-3.5 h-3.5"></i>
+            <span>参考资料</span>
+            <span id="researchSourceCount" class="text-slate-400"></span>
+          </button>
+          <button type="button" onclick="openEvidenceCenter()" class="research-sources-trigger" title="查看待采用证据与研究记录">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+            <span>研究证据</span>
+            <span id="pendingEvidenceCount" class="text-slate-400">(0)</span>
+          </button>
+          <button onclick="openMaterials()">课程资料</button>
+          <button onclick="openNotes()" data-requires-lesson>课堂笔记</button>
+          <button onclick="openReview()">错题记录</button>
+          <button onclick="regenerateUnit()" data-requires-lesson>重生成本单元</button>
+        </div>
+      </div>
+      <div id="courseBuilder" hidden class="p-4 border-b border-slate-100 bg-slate-50/70">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <i data-lucide="book-open-check" class="w-3.5 h-3.5 text-indigo-600"></i>
+            Craft Courses 课程搭建
+          </span>
+          <span class="text-[11px] text-indigo-600 font-semibold" id="courseProgressText">掌握度 30%</span>
+        </div>
+
+        <!-- 进度条 -->
+        <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mb-3">
+          <div id="courseProgressBar" class="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 rounded-full transition-all duration-500" style="width: 30%"></div>
+        </div>
+
+        <!-- 三门内置跨学科通识演示课切换 Pills -->
+        <div class="mb-3">
+          <div class="text-[11px] font-medium text-slate-400 mb-1.5">内置全学科通识示范课（0 Token 即点即讲）：</div>
+          <div class="grid grid-cols-3 gap-1.5" id="presetCoursePills">
+            <button onclick="switchPresetCourse('economics')" id="pill-economics" class="px-2 py-1.5 rounded-xl text-[11px] font-semibold bg-indigo-600 text-white shadow-2xs transition-all cursor-pointer truncate">
+              ☕ 经济学直觉
+            </button>
+            <button onclick="switchPresetCourse('gametheory')" id="pill-gametheory" class="px-2 py-1.5 rounded-xl text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition-all cursor-pointer truncate">
+              🎲 博弈与内卷
+            </button>
+            <button onclick="switchPresetCourse('learning')" id="pill-learning" class="px-2 py-1.5 rounded-xl text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition-all cursor-pointer truncate">
+              🧠 费曼学习法
+            </button>
+          </div>
+        </div>
+
+        <!-- 自定义输入新主题 -->
+        <div class="space-y-2 pt-2 border-t border-slate-200/70"><select id="savedCourses" onchange="loadSavedCourse(this.value)" class="w-full text-xs p-2 rounded-xl border border-slate-200" aria-label="已保存的课程"></select><div class="flex gap-2"><button onclick="openNotes()" data-requires-lesson class="text-xs text-indigo-600">课堂笔记</button><button onclick="openReview()" class="text-xs text-indigo-600">错题记录</button><button onclick="regenerateUnit()" data-requires-lesson class="text-xs text-indigo-600">重生成本单元</button></div>
+          <div class="relative">
+            <input 
+              type="text" 
+              id="topicInput" 
+              value="经济学直觉：为什么咖啡店第二杯半价？"
+              placeholder="想学什么？输入任意主题..."
+              class="w-full pl-3 pr-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 text-slate-800 shadow-2xs"
+            />
+          </div>
+          <div class="flex gap-1.5">
+            <button onclick="handleCraftCourse()" id="craftBtn" class="flex-1 py-2 px-3 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer">
+              <i data-lucide="wand-2" class="w-3.5 h-3.5"></i>
+              <span>生成新课程路径 (Reason)</span>
+            </button>
+            <button onclick="openMaterials()" title="追加新资料到原课程" class="p-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl transition-colors cursor-pointer">
+              <i data-lucide="file-plus-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="chapterToolbar" hidden class="p-3 border-b border-slate-100"><div class="flex items-center justify-between gap-2"><span class="text-xs font-semibold text-slate-600">章节与知识点</span><button type="button" onclick="openChapterEditor()" class="pdf-action text-indigo-700">新增章节</button></div><p id="chapterContext" class="text-xs text-slate-500 mt-2"></p></div>
+      <!-- 章节/知识点与四阶段学习路径 -->
+      <div class="flex-1 overflow-y-auto p-3 space-y-2" id="courseOutlineContainer">
+        <!-- 由 JS 动态渲染 -->
+      </div>
+
+      <!-- 底部提示 -->
+      <div class="p-3 border-t border-slate-100 bg-slate-50/80 text-[11px] text-slate-500 flex items-center justify-between">
+        <span>本地保存 · 上传资料辅助讲解</span>
+        <span class="font-mono text-slate-400">SJTUKnow v2.0</span>
+      </div>
+    </aside>
+
+    <!-- ==================== 中央主区：Whiteboard 动态白板 / 随堂测验区 ==================== -->
+    <main class="flex-1 flex flex-col min-w-0 bg-slate-50 relative overflow-hidden">
+      
+      <!-- 白板顶部面包屑与导出按钮 -->
+      <div class="h-12 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between shrink-0 z-10">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="px-2 py-0.5 text-[11px] font-bold rounded-md bg-indigo-600 text-white shrink-0" id="stageBadge">LECTURE · 白板讲解</span>
+          <h1 class="text-sm font-bold text-slate-800 truncate" id="lessonTitle">第 2 单元：边际效用递减与第二杯半价的秘密</h1>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <span id="stepIndicator" class="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200/70">
+            板书进度 1 / 3
+          </span>
+          <button onclick="exportMarkdown()" data-requires-lesson class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 transition-all shadow-2xs cursor-pointer">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-600"></i>
+            <span>导出板书笔记 (.md)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 打断状态横幅（仅在 Adapt 打断激活时显示） -->
+      <div id="interruptBanner" class="hidden bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 z-10 shadow-2xs">
+        <div class="flex items-center gap-2 text-amber-900 text-xs font-medium">
+          <span class="flex h-2.5 w-2.5 relative">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
+          </span>
+          <span><strong>Adapt 模式已触发：</strong>主线板书已暂停，AI 老师正在结合当前板书上下文解答你的追问...</span>
+        </div>
+        <button onclick="resumeMainLecture()" class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors cursor-pointer">
+          <span>继续原课程讲解</span>
+          <i data-lucide="play" class="w-3 h-3 fill-current"></i>
+        </button>
+      </div>
+
+      <!-- 核心内容画布：点阵白板视图 -->
+      <div id="whiteboardScrollArea" class="flex-1 overflow-y-auto dot-grid-canvas p-4 sm:p-8 scroll-smooth">
+        <div id="whiteboardContent" class="max-w-3xl mx-auto space-y-6 pb-24">
+          <!-- 动态板书卡片将逐个追加到这里 -->
+        </div>
+      </div>
+
+      <!-- Practice / Test 互动测验视图 -->
+      <div id="quizArea" class="hidden flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-8">
+        <div class="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8">
+          <div class="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
+            <div>
+              <span id="quizTag" class="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-md">PRACTICE · 随堂巩固</span>
+              <h2 id="quizHeading" class="text-lg font-bold text-slate-900 mt-2">随堂检验：本节核心概念应用</h2>
+            </div>
+            <button onclick="switchStage('lecture')" class="text-xs font-medium text-slate-600 hover:text-indigo-600 flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+              <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+              返回白板讲解
+            </button>
+          </div>
+          <div id="quizBody" class="space-y-6"></div>
+        </div>
+      </div>
+
+      <!-- 底部白板讲课悬浮控制台 (Playback & TTS Controls) -->
+      <div id="whiteboardControls" class="bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 z-10 shadow-2xs">
+        
+        <!-- 左侧播放控制 -->
+        <div class="flex items-center gap-2">
+          <button onclick="togglePlayPause()" id="playPauseBtn" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer">
+            <i data-lucide="pause" class="w-3.5 h-3.5" id="playPauseIcon"></i>
+            <span id="playPauseText">暂停讲解</span>
+          </button>
+
+          <button onclick="stepForwardBoard()" id="nextStepBtn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer">
+            <span>下一步板书</span>
+            <i data-lucide="step-forward" class="w-3.5 h-3.5"></i>
+          </button>
+
+          <button onclick="replayBoard()" title="清空并重新演绎本节板书" class="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer">
+            <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- 右侧语音朗读 (TTS) 与语速控制 -->
+        <div class="flex items-center gap-2">
+          <button onclick="toggleTTS()" id="ttsBtn" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer">
+            <i data-lucide="volume-x" class="w-3.5 h-3.5 text-slate-400" id="ttsIcon"></i>
+            <span id="ttsText">语音讲解: 关</span>
+          </button>
+
+          <select id="ttsRateSelect" onchange="updateTTSRate()" class="text-xs font-mono bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 focus:outline-none">
+            <option value="1.0">1.0x</option>
+            <option value="1.25" selected>1.25x</option>
+            <option value="1.5">1.5x</option>
+          </select>
+        </div>
+      </div>
+    </main>
+
+    <!-- ==================== 右侧栏：随时打断追问 (Adapt) 与互动记录 ==================== -->
+    <aside id="rightSidebar" class="fixed inset-y-14 right-0 z-30 w-80 sm:w-96 bg-white border-l border-slate-200 flex flex-col transform translate-x-full xl:translate-x-0 xl:static transition-transform duration-200 ease-out shrink-0">
+      
+      <!-- 顶部标题栏 -->
+      <div class="p-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+        <div class="flex items-center gap-2">
+          <span class="w-6 h-6 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
+            <i data-lucide="hand" class="w-3.5 h-3.5"></i>
+          </span>
+          <div>
+            <h2 class="text-xs font-bold text-slate-800">学习研究助手 · 证据级回答</h2>
+            <p class="text-[11px] text-slate-500">先查课程与教材，确有必要时才联网补充</p>
+          </div>
+        </div>
+        <button onclick="toggleMobileChat()" class="xl:hidden p-1.5 text-slate-400 hover:text-slate-600">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="px-3.5 py-2.5 border-b border-slate-100 bg-white">
+        <div class="research-action-grid" aria-label="研究操作">
+          <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('verify')"><i data-lucide="scan-search" class="w-3.5 h-3.5"></i>查证这段内容</button>
+          <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('supplement')"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>补充最新资料</button>
+          <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('counterexample')"><i data-lucide="split" class="w-3.5 h-3.5"></i>寻找相反观点</button>
+          <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('case')"><i data-lucide="briefcase-business" class="w-3.5 h-3.5"></i>找一个具体案例</button>
+          <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('reexplain')"><i data-lucide="book-open" class="w-3.5 h-3.5"></i>换资料重新讲解</button>
+          <button type="button" class="research-action" data-requires-lesson onclick="focusResearchQuestion()"><i data-lucide="message-circle-question" class="w-3.5 h-3.5"></i>根据疑问研究</button>
+        </div>
+      </div>
+
+      <!-- 互动历史消息流 -->
+      <div id="chatHistoryList" class="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-50/30">
+        <!-- 初始系统引导卡片 -->
+        <div class="bg-indigo-50/70 border border-indigo-100 rounded-xl p-3 text-xs text-slate-700 leading-relaxed">
+          <div class="font-semibold text-indigo-800 mb-1 flex items-center gap-1.5">
+            <i data-lucide="bot" class="w-3.5 h-3.5"></i>
+            <span>1对1 AI 导师已就绪</span>
+          </div>
+          <span id="welcomeChatDesc">我正在白板上为你分步拆解<strong>《经济学直觉：为什么咖啡店第二杯半价？》</strong>。听讲时任何地方有疑问，随时点击下方问题或自己打字打断我，我会沿着当前板书继续讲解！</span>
+        </div>
+      </div>
+
+      <!-- 快捷打断追问建议气泡（随当前课程动态更新） -->
+      <div class="px-3.5 pt-2.5 pb-1.5 border-t border-slate-100 bg-white">
+        <div class="text-[11px] font-medium text-slate-400 mb-1.5 flex items-center gap-1">
+          <i data-lucide="zap" class="w-3 h-3 text-amber-500"></i>
+          <span>点击提问，补充当前板书：</span>
+        </div>
+        <div class="flex flex-col gap-1.5" id="quickPromptsContainer">
+          <!-- 由 JS 根据当前课程动态填充 -->
+        </div>
+      </div>
+
+      <!-- 底部打断输入表单 -->
+      <form onsubmit="handleInterruptSubmit(event)" class="p-3 bg-white border-t border-slate-100">
+        <label for="researchScope" class="block text-[11px] font-semibold text-slate-500 mb-1.5">检索范围</label>
+        <select id="researchScope" class="research-scope-select" onchange="updateResearchScopeHint()">
+          <option value="course">仅根据本课程回答</option>
+          <option value="textbook">查百炼 PDF 教材后回答</option>
+          <option value="web">智能联网补充（证据不足时搜索）</option>
+          <option value="web_force">始终联网核查（仅发送检索式）</option>
+        </select>
+        <p id="researchScopeHint" class="text-[10px] leading-4 text-slate-500 my-2">不联网，只使用当前课程和已采用证据。</p>
+        <div class="relative flex items-end gap-2 bg-slate-100/90 border border-slate-200 rounded-2xl p-1.5 focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
+          <textarea 
+            id="interruptInput" data-requires-lesson
+            rows="2"
+            placeholder="输入疑问；助手会按你选择的范围查证并回答..."
+            onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); handleInterruptSubmit(event);}"
+            class="flex-1 bg-transparent text-xs text-slate-800 placeholder-slate-400 px-2 py-1.5 resize-none focus:outline-none"
+          ></textarea>
+          <button type="submit" id="sendInterruptBtn" data-requires-lesson class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs shrink-0 transition-all cursor-pointer">
+            <i data-lucide="search-check" class="w-3.5 h-3.5"></i>
+            <span>研究并回答</span>
+          </button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
+<dialog id="canvasImportDialog" aria-labelledby="canvasImportTitle">
+  <header><h2 id="canvasImportTitle">选择 Canvas 课程</h2><button id="canvasUnbind" type="button" hidden>解除绑定</button><button id="canvasImportClose" type="button" aria-label="关闭导入">×</button></header>
+  <section id="canvasBindingStep" hidden>
+    <p>连接上海交通大学 Canvas 后，可以选择要导入的课程和课件。</p>
+    <button type="button" id="canvasBind">连接 Canvas</button>
+    <form id="canvasTokenForm" hidden autocomplete="off">
+      <label for="canvasAccessToken">Canvas API 访问令牌</label>
+      <input id="canvasAccessToken" type="password" required maxlength="8000" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="canvasTokenHelp" placeholder="粘贴访问令牌">
+      <p id="canvasTokenHelp">创建访问令牌的路径：账户 → 设置 → 允许融入使用的外部软件 → 创建新访问许可证。<br><a href="https://oc.sjtu.edu.cn/profile/settings" target="_blank" rel="noopener noreferrer">打开交大 Canvas 账户设置 ↗</a></p>
+      <button type="submit" id="canvasVerify">验证并连接</button>
+    </form>
+  </section>
+  <section id="canvasCourseStep">
+    <input id="canvasCourseSearch" type="search" aria-label="搜索课程" placeholder="搜索课程名称或代码">
+    <p id="canvasTermHeading" hidden></p>
+    <div id="canvasCourseChoices" class="import-scroll"></div>
+  </section>
+  <section id="canvasFileStep" hidden>
+    <p id="canvasImportName"></p>
+    <div id="canvasFileControls" hidden><label><input id="canvasAllFiles" type="checkbox"> 全选课件</label><span id="canvasSelectedCount"></span></div>
+    <div id="canvasFileChoices" class="import-scroll"></div>
+  </section>
+  <p id="canvasImportStatus" role="status" aria-live="polite"></p>
+  <footer><button type="button" id="canvasImportBack" hidden>返回课程列表</button><button type="button" id="canvasImportRetry" hidden>重新加载</button><button type="button" id="canvasImportConfirm" hidden>确认导入</button></footer>
+  <div id="canvasOtherTerms" hidden>
+    <label id="canvasTermPicker" hidden>选择学期<select id="canvasTermSelect"></select></label>
+    <button type="button" id="canvasTermToggle" aria-expanded="false" aria-controls="canvasTermPicker">其他学期</button>
+  </div>
+</dialog>
+<div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"><section class="settings-modal bg-white rounded-2xl shadow-xl" role="dialog" aria-modal="true" aria-labelledby="settingsTitle"><button type="button" onclick="closeApiModal()" class="settings-close" aria-label="关闭服务配置">✕</button><h3 id="settingsTitle" class="font-bold mb-4">模型与服务配置</h3><p id="serverStatus" class="settings-help"></p><form id="settingsForm" onsubmit="saveServiceSettings(event)" autocomplete="off"></form></section></div><div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div><dialog id="workModal" class="rounded-2xl p-6 max-w-3xl w-full shadow-xl border border-slate-200"></dialog><script src="/math-utils.js"></script><script src="/content-utils.js"></script><script src="/original.js"></script><script src="/integration.js"></script><script src="/research-ui.js"></script><script type="module" src="/canvas-import.js"></script>
+</body>
+</html>

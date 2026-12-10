@@ -1,0 +1,27 @@
+/* Shared Canvas colors sampled from the course home and its status indicators. */
+:root {
+  --canvas-page: #f8fafc;
+  --canvas-surface: #ffffff;
+  --canvas-ink: #0f172a;
+  --canvas-body: #334155;
+  --canvas-secondary: #475569;
+  --canvas-muted: #64748b;
+  --canvas-line: #e2e8f0;
+  --canvas-field-line: #cbd5e1;
+  --canvas-primary: #4f46e5;
+  --canvas-primary-hover: #4338ca;
+  --canvas-focus: #6366f1;
+  --canvas-tint: #eef2ff;
+  --canvas-tint-strong: #e0e7ff;
+  --canvas-accent-line: #c7d2fe;
+  --canvas-success: #059669;
+  --canvas-success-text: #047857;
+  --canvas-danger: #dc2626;
+  --canvas-danger-text: #b91c1c;
+  --canvas-danger-tint: #fef2f2;
+  --canvas-danger-line: #fecaca;
+  --canvas-warning-tint: #fffbeb;
+  --canvas-warning-text: #92400e;
+  --canvas-backdrop: rgb(15 23 42 / 40%);
+  --canvas-shadow: rgb(15 23 42 / 20%);
+}
