@@ -244,7 +244,7 @@ function lessonAndUnit(course, lessonId) {
 }
 
 function evidenceLocation(evidence) {
-  if (evidence.kind === "pdf") return `${evidence.fileName || evidence.title}${evidence.pageNumber ? ` · 第 ${evidence.pageNumber} 页` : " · 页码未返回"}`;
+  if (["pdf", "canvas"].includes(evidence.kind)) return `${evidence.fileName || evidence.title}${evidence.pageNumber ? ` · 第 ${evidence.pageNumber} 页` : " · 页码未返回"}`;
   if (evidence.kind === "local") return `${evidence.title} · 片段 ${evidence.chunk || "未标注"}`;
   if (evidence.kind === "course") return evidence.location || "当前讲次";
   try {
@@ -346,6 +346,7 @@ export async function answerLearningQuestion({
   searchConfig,
   llm,
   pdfRetrieve,
+  consentCanvas = false,
   search,
   read,
 }) {
@@ -366,26 +367,39 @@ export async function answerLearningQuestion({
   const warnings = [];
   function addEvidence(items, kind) {
     for (const item of items || []) {
+      const itemKind = item?.kind || kind;
+      if (!["course", "local", "pdf", "canvas", "web"].includes(itemKind)) continue;
+      // A retriever's declared local kind must survive the PDF compatibility entrypoint.
+      const actualKind = itemKind;
+      if (course.structureVersion === 2 && ((item.unitId && item.unitId !== unit.id) ||
+          (Number.isInteger(item.unitIndex) && item.unitIndex !== unitIndex))) continue;
       const text = clean(item?.text || item?.content || item?.snippet, 6500);
       if (!text) continue;
-      const url = normalizedUrl(item?.url);
-      const key = clean(item.sourceKey || (url ? `web:${url}` : `${kind}:${item.id || item.chunkId || item.title}:${item.pageNumber || item.chunk || text.slice(0, 80)}`), 800);
+      const url = actualKind === "canvas" && typeof item.versionId === "string" && item.versionId
+        ? `/api/courses/${encodeURIComponent(course.id)}/canvas-materials/${encodeURIComponent(item.versionId)}/file`
+        : normalizedUrl(item?.url);
+      if (actualKind === "canvas" && !item.versionId) continue;
+      const key = clean(item.sourceKey || (actualKind === "canvas" ? `canvas:${item.versionId}:${item.chunkId || `${item.pageNumber || "none"}:${text.slice(0, 80)}`}` : url ? `web:${url}` : `${actualKind}:${item.id || item.chunkId || item.title}:${item.pageNumber || item.chunk || text.slice(0, 80)}`), 800);
       if (sourceKeys.has(key)) continue;
       sourceKeys.add(key);
       evidence.push({
         id: `E${evidence.length + 1}`,
-        kind,
-        title: clean(item.title || item.name || item.fileName || (kind === "course" ? lesson.title : "学习资料"), 300),
+        kind: actualKind,
+        provider: actualKind === "canvas" ? "canvas" : item.provider,
+        versionId: actualKind === "canvas" ? clean(item.versionId, 200) : undefined,
+        unitId: course.structureVersion === 2 ? unit.id : item.unitId,
+        title: clean(item.title || item.name || item.fileName || (actualKind === "course" ? lesson.title : "学习资料"), 300),
         text,
         url,
         fileName: clean(item.fileName || (kind === "pdf" ? item.name : ""), 300),
+        documentId: clean(item.documentId, 100) || undefined,
         pageNumber: Number.isInteger(item.pageNumber) ? item.pageNumber : null,
         chunk: item.chunk || null,
         chunkId: clean(item.chunkId, 500) || null,
-        location: evidenceLocation({ ...item, kind, title: item.title || item.name }),
+        location: evidenceLocation({ ...item, kind: actualKind, title: item.title || item.name }),
         sourceKey: key,
-        verification: item.verification || (["course", "local", "pdf"].includes(kind) ? "full-text" : "snippet"),
-        status: ["web", "pdf"].includes(kind) && item.alreadyAdopted !== true ? "pending" : "adopted",
+        verification: item.verification || (["course", "local", "pdf", "canvas"].includes(actualKind) ? "full-text" : "snippet"),
+        status: ["web", "pdf", "canvas"].includes(actualKind) && item.alreadyAdopted !== true ? "pending" : "adopted",
         unitIndex,
       });
     }
@@ -400,9 +414,11 @@ export async function answerLearningQuestion({
     location: visibleContext ? "当前已展示的板书片段" : `课程《${course.title}》 · ${unit.title}`,
     alreadyAdopted: true,
   }], "course");
-  const existingSources = (course.research?.sources || []).filter((source) => !Array.isArray(unit.sourceIds) || unit.sourceIds.includes(source.id));
-  for (const kind of ["pdf", "web"])
-    addEvidence(existingSources.filter((source) => (source.kind === "pdf" ? "pdf" : "web") === kind).map((source) => ({
+  const sourceIds = course.structureVersion === 2 ? lesson.sourceIds || unit.sourceIds || [] : unit.sourceIds;
+  const existingSources = (course.research?.sources || []).filter((source) => (!Array.isArray(sourceIds) || sourceIds.includes(source.id)) &&
+    (course.structureVersion !== 2 || ((!source.unitId || source.unitId === unit.id) && (!Number.isInteger(source.unitIndex) || source.unitIndex === unitIndex))));
+  for (const kind of ["pdf", "canvas", "web", "local"])
+    addEvidence(existingSources.filter((source) => (source.kind || "web") === kind).map((source) => ({
       ...source,
       text: source.text || source.content || source.snippet,
       alreadyAdopted: true,
@@ -412,12 +428,15 @@ export async function answerLearningQuestion({
   if (scope !== "course") {
     if (pdfRetrieve) {
       try {
-        const pdfResult = await pdfRetrieve(course, `${question}；讲次：${lesson.title}`, 6);
+        const pdfResult = await pdfRetrieve(course, `${question}；讲次：${lesson.title}`, 6, course.structureVersion === 2 ? unit.id : undefined, consentCanvas);
         const pdfItems = Array.isArray(pdfResult) ? pdfResult : pdfResult.items;
+        if (consentCanvas !== true && pdfItems.some((item) => item.kind === "canvas"))
+          throw Object.assign(new Error("发送 Canvas 文本到模型前必须明确同意 consentCanvas:true"), { status: 400 });
         addEvidence(pdfItems, "pdf");
         for (const warning of pdfResult.warnings || []) warnings.push(warning);
         operations.push({ type: "retrieve-textbook", status: pdfResult.warnings?.length ? "partial" : "completed", detail: "检索百炼 PDF 教材知识库", count: pdfItems.length, warnings: pdfResult.warnings || [] });
       } catch (error) {
+        if (error.status === 400 || error.status === 403) throw error;
         const message = errorMessage(error);
         warnings.push(`PDF 教材检索失败：${message}`);
         operations.push({ type: "retrieve-textbook", status: "failed", detail: "百炼检索未成功，不将其视为空结果", error: message });
@@ -533,7 +552,7 @@ export function recordResearchSession(course, session) {
   course.researchSessions ??= [];
   course.evidenceCenter ??= [];
   for (const item of session.evidence) {
-    if (item.status !== "pending") continue;
+    if (item.status !== "pending" || !["web", "pdf", "canvas"].includes(item.kind)) continue;
     let center = course.evidenceCenter.find((candidate) => candidate.sourceKey === item.sourceKey && candidate.status === "pending");
     if (!center) {
       const relatedClaims = session.claims.filter((claim) => claim.evidenceIds.includes(item.id));
@@ -546,6 +565,10 @@ export function recordResearchSession(course, session) {
         text: item.text,
         url: item.url,
         fileName: item.fileName,
+        documentId: item.documentId,
+        versionId: item.versionId,
+        provider: item.provider,
+        unitId: item.unitId,
         pageNumber: item.pageNumber,
         chunkId: item.chunkId,
         sourceKey: item.sourceKey,
@@ -573,6 +596,7 @@ export function reviewEvidence(course, centerIds, decision, save, event) {
     const center = course.evidenceCenter?.find((item) => item.id === id);
     if (!center) throw Object.assign(new Error("待采用证据不存在"), { status: 404 });
     if (center.status !== "pending") throw new Error("所选证据中包含已经处理过的项目，请刷新后重试");
+    if (!["web", "pdf", "canvas"].includes(center.kind)) throw new Error("证据来源类型不在允许名单中");
     return center;
   });
   if (decision === "reject") {
@@ -626,6 +650,10 @@ export function reviewEvidence(course, centerIds, decision, save, event) {
       title: center.title,
       url: center.url,
       fileName: center.fileName,
+      documentId: center.documentId,
+      versionId: center.versionId,
+      provider: center.provider,
+      unitId: center.unitId,
       pageNumber: center.pageNumber,
       chunkId: center.chunkId,
       text: center.text,
@@ -639,6 +667,10 @@ export function reviewEvidence(course, centerIds, decision, save, event) {
     });
     const versionUnit = version.units[unitIndex];
     versionUnit.sourceIds = [...new Set([...(versionUnit.sourceIds || []), sourceId])];
+    if (version.structureVersion === 2) {
+      const targetLesson = versionUnit.lessons.find((entry) => entry.id === lesson.id);
+      targetLesson.sourceIds = [...new Set([...(targetLesson.sourceIds || []), sourceId])];
+    }
     if (!sessionGroups.has(session.id)) sessionGroups.set(session.id, { session, unitIndex, lesson, entries: [], claims: new Map() });
     const group = sessionGroups.get(session.id);
     group.entries.push({ ...item, sourceId });

@@ -33,7 +33,7 @@ function visibleResearchContext() {
 }
 
 async function startGuidedResearch(action) {
-  if (!activeCourse || pendingRequest) return;
+  if (!currentLesson()) return showToast("请先选择一个知识点");
   const prompts = {
     verify: "请查证当前这段内容：哪些表述得到支持，哪些需要修正或补充条件？",
     supplement: "请补充这个主题的最新可靠资料，并说明它与当前课程内容的关系。",
@@ -107,46 +107,54 @@ renderConversation = function () {
 
 handleInterruptSubmit = async function (event) {
   event?.preventDefault();
+  if (activeCourse?.readOnlySnapshot) return showToast("自动快照为只读，请在「我的章节」提问并保存进度。");
   const question = el("interruptInput").value.trim();
-  if (!question || pendingRequest || !activeCourse) return;
-  const courseId = activeCourse.id;
-  const lesson = currentLesson();
-  const scope = el("researchScope").value;
-  const action = researchUiState.action;
-  const context = researchUiState.context;
-  pendingRequest = true;
-  stopPlayback();
-  appState.isInterrupted = true;
-  el("interruptBanner").classList.remove("hidden");
-  setREAState("adapt");
-  el("interruptInput").value = "";
-  appendChatMessage("user", question);
-  const bubble = appendChatMessage("ai", "正在制定调研计划，并按范围检索证据……", true);
-  const previous = (activeCourse.researchSessions || []).filter((item) => item.lesson === lesson.id).slice(-3).flatMap((item) => [
-    { role: "user", content: item.question },
-    { role: "assistant", content: item.answer },
-  ]);
-  try {
-    const session = await request(endpoint("research"), "POST", {
-      lesson: lesson.id,
-      question,
-      scope,
-      action,
-      context,
-      history: previous,
-    });
-    updateChatMessage(bubble, session.answer);
-    renderResearchDetails(bubble, session);
-    activeCourse = await request("/courses/" + courseId);
-    syncView();
-    if (appState.ttsEnabled) speakText(session.answer);
-  } catch (e) {
-    updateChatMessage(bubble, e.message + "。本次没有保存研究回答，可调整范围后重试。");
-  } finally {
-    pendingRequest = false;
+  if (!question || !currentLesson()) return;
+  const course = activeCourse, courseId = course.id, lesson = currentLesson(), target = captureView();
+  const scope = el("researchScope").value, action = researchUiState.action, context = researchUiState.context;
+  const consentCanvas = !!course.canvas && isChapterCourse(course) && scope !== "course";
+  if (consentCanvas && !confirm("此检索范围会读取本章关联 Canvas 版本文本，并发送给已配置模型用于回答。你明确同意本次发送吗？")) return;
+  const key = `research:${courseId}:${lesson.id}:${JSON.stringify([question, scope, action, context])}`;
+  return runFrontendTask({ key, label: `研究追问 · ${lesson.title}`, lock: lessonLock(courseId, lesson.id), target }, async () => {
+    if (isCurrentView(target)) {
+      stopPlayback();
+      appState.isInterrupted = true;
+      el("interruptBanner").classList.remove("hidden");
+      setREAState("adapt");
+      el("interruptInput").value = "";
+    }
+    // Consume only this submission's options, never reset a later task in finally.
     researchUiState.action = "ask";
     researchUiState.context = "";
-  }
+    if (isCurrentView(target)) appendChatMessage("user", question);
+    const bubble = isCurrentView(target) ? appendChatMessage("ai", "正在制定调研计划，并按范围检索证据……", true) : null;
+    const previous = (course.researchSessions || []).filter(item => item.lesson === lesson.id).slice(-3).flatMap(item => [
+      { role: "user", content: item.question }, { role: "assistant", content: item.answer },
+    ]);
+    try {
+      const session = await request(`/courses/${courseId}/research`, "POST", { lesson: lesson.id, question, scope, action, context, history: previous, ...(consentCanvas ? { consentCanvas: true } : {}) });
+      // Never replace activeCourse with an old full-course response.
+      course.researchSessions ??= [];
+      if (!course.researchSessions.some(item => item.id === session.id)) course.researchSessions.push(session);
+      if (activeCourse?.id === courseId && activeCourse !== course) {
+        activeCourse.researchSessions ??= [];
+        if (!activeCourse.researchSessions.some(item => item.id === session.id)) activeCourse.researchSessions.push(session);
+      }
+      if (isCurrentView(target)) {
+        updateChatMessage(bubble, session.answer);
+        renderResearchDetails(bubble, session);
+        if (appState.ttsEnabled) speakText(session.answer);
+        syncView();
+      }
+      showToast("研究回答已保存，可重新进入该讲查看");
+      return session;
+    } catch (e) {
+      if (isCurrentView(target)) updateChatMessage(bubble, e.message + "。本次没有保存研究回答，可调整范围后重试。");
+      throw e;
+    } finally {
+      if (isCurrentView(target)) setREAState("execute");
+    }
+  });
 };
 
 const syncViewBeforeResearch = syncView;
@@ -193,10 +201,10 @@ function updateEvidenceSelectionUI() {
 
 async function openEvidenceCenter() {
   if (!activeCourse) return;
-  const courseId = activeCourse.id;
+  const courseId = activeCourse.id, target = captureView(), opening = ++modalVersion;
   try {
     const data = await request(endpoint("evidence"));
-    if (activeCourse?.id !== courseId) return;
+    if (!isCurrentView(target) || opening !== modalVersion) return;
     const items = data.items.sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending"));
     const html = items.length ? items.map((item) => {
       const external = safeExternalUrl(item.url);
@@ -231,13 +239,16 @@ async function reviewEvidenceDecision(centerIds, decision) {
     ? "将把这个证据支持的观点追加为研究补充板书，并另存为新课程版本。原课程不变，继续吗？"
     : `将一次采用所选的 ${ids.length} 条证据，合并研究补充板书，并且只另存一个新课程版本。原课程不变，继续吗？`;
   if (decision === "adopt" && !confirm(message)) return;
+  const target = captureView(), opening = modalVersion;
   researchUiState.reviewing = true;
   updateEvidenceSelectionUI();
   try {
     const result = await request(endpoint("evidence"), "POST", { centerIds: ids, decision });
+    if (!isCurrentView(target) || opening !== modalVersion) return;
     if (decision === "adopt") {
       el("workModal").close();
       await refreshCourseList();
+      if (!isCurrentView(target)) return;
       showToast(ids.length === 1 ? "研究补充已保存为新课程版本" : `已采用 ${ids.length} 条证据，并只保存一个新课程版本`);
       await loadSavedCourse(result.course.id);
     } else {
@@ -273,99 +284,72 @@ function openResearchPlanEditor(plan, title, provider) {
 
 handleCraftCourse = async function () {
   const title = el("topicInput").value.trim();
-  if (!title || pendingRequest) return "busy";
-  pendingRequest = true;
-  stopPlayback();
-  stopCourseGenerationPolling();
-  renderCourseGeneration({ status: "running", step: 1, stage: "正在制定调研计划", detail: "计划生成后会先请你确认，确认前不会执行网页调研。" });
-  setREAState("reason");
-  el("craftBtn").disabled = true;
-  el("craftBtn").querySelector("span").textContent = "正在制定调研计划…";
-  try {
+  if (!title) return;
+  const target = captureView(), opening = modalVersion;
+  return runFrontendTask({ key: `plan:${title}`, label: `调研计划 · ${title}`, lock: "course-creation", target }, async task => {
     const result = await request("/research-plans", "POST", { title });
-    openResearchPlanEditor(result.plan, title, result.searchProvider);
-    renderCourseGeneration({ status: "waiting", step: 1, stage: "调研计划已生成，等待确认", detail: "请检查研究目标和检索式；确认后才会显示实际调研与课程生成进度。" });
-    if (el("homeCreateStatus")) el("homeCreateStatus").textContent = "请确认调研计划；确认后才联网研究生成课程。";
-    return "planned";
-  } catch (e) {
-    renderCourseGeneration({ status: "failed", step: 1, stage: "调研计划生成失败", detail: e.message });
-    error(e);
-    return "failed";
-  } finally {
-    pendingRequest = false;
-    el("craftBtn").disabled = false;
-    el("craftBtn").querySelector("span").textContent = "生成新课程路径 (Reason)";
-    setREAState("execute");
-  }
+    task.plan = result.plan;
+    task.title = title;
+    task.provider = result.searchProvider;
+    if (isCurrentView(target) && opening === modalVersion)
+      openResearchPlanEditor(result.plan, title, result.searchProvider);
+    else showToast("调研计划已生成，可在任务状态中重新打开");
+    return result;
+  });
 };
 
+async function pollGenerationTask(task, id) {
+  if (task.status !== "running") return;
+  try {
+    task.progress = await request("/course-generation/" + id);
+    if (task.status !== "running") return;
+    if (activeCourseGenerationId === id) renderCourseGeneration(task.progress);
+    renderTaskStatus();
+  } catch { /* Final POST owns success/failure; polling is best effort. */ }
+  if (task.status === "running") task.pollTimer = setTimeout(() => pollGenerationTask(task, id), 700);
+}
 async function createCourseWithConfirmedPlan() {
-  if (pendingRequest) return;
-  const steps = [...el("researchPlanSteps").querySelectorAll("[data-plan-step]")].filter((step) => step.querySelector("[data-plan-enabled]").checked).map((step, index) => ({
-    id: `q${index + 1}`,
-    goal: step.querySelector("[data-plan-goal]").value.trim(),
-    query: step.querySelector("[data-plan-query]").value.trim(),
-    category: step.querySelector("[data-plan-category]").value,
-  })).filter((step) => step.goal && step.query);
-  if (!steps.length)
-    return showToast("请至少保留一个包含研究目标和检索式的调研方向");
+  const steps = [...el("researchPlanSteps").querySelectorAll("[data-plan-step]")].filter(step => step.querySelector("[data-plan-enabled]").checked).map((step, index) => ({
+    id: `q${index + 1}`, goal: step.querySelector("[data-plan-goal]").value.trim(),
+    query: step.querySelector("[data-plan-query]").value.trim(), category: step.querySelector("[data-plan-category]").value,
+  })).filter(step => step.goal && step.query);
+  if (!steps.length) return showToast("请至少保留一个包含研究目标和检索式的调研方向");
   const plan = { objective: el("researchPlanObjective").value.trim(), steps };
   if (!plan.objective) return showToast("请填写学习目标");
-  pendingRequest = true;
   const title = researchUiState.title;
-  const progressId = crypto.randomUUID();
+  const key = `course:${title}:${JSON.stringify(plan)}`;
+  const target = captureView();
   el("workModal").close();
-  setPageView("home");
-  el("homeTopic").value = title;
-  beginCourseGenerationProgress(progressId);
-  if (el("homeCreateStatus")) el("homeCreateStatus").textContent = "正在按已确认的计划调研并生成课程，进度见下方五个阶段。";
-  stopPlayback();
-  setREAState("reason");
-  el("craftBtn").disabled = true;
-  el("craftBtn").querySelector("span").textContent = "正在多轮调研并生成课程…";
-  showToast("正在执行调研计划、读取网页并核验来源，可能需要几分钟");
-  try {
-    const course = await request("/courses", "POST", { title, plan, progressId });
-    renderCourseGeneration({ status: "completed", step: 5, stage: "课程已生成并保存", detail: `已保存 ${course.units.length} 个单元，正在打开课程。` });
-    pendingRequest = false;
-    await refreshCourseList();
-    if (el("homeTopic")) el("homeTopic").value = "";
-    if (el("homeCreateStatus")) el("homeCreateStatus").textContent = "调研与课程已保存。";
-    await loadSavedCourse(course.id);
-  } catch (e) {
-    renderCourseGeneration({ status: "failed", step: lastCourseGenerationStep, stage: "课程生成失败", detail: e.message });
-    error(e);
-    if (el("homeCreateStatus")) el("homeCreateStatus").textContent = e.message;
-  } finally {
-    stopCourseGenerationPolling();
-    pendingRequest = false;
-    el("craftBtn").disabled = false;
-    el("craftBtn").querySelector("span").textContent = "生成新课程路径 (Reason)";
-    setREAState("execute");
-  }
+  return runFrontendTask({ key, label: `生成课程 · ${title}`, lock: "course-creation", target }, async task => {
+    const progressId = crypto.randomUUID();
+    // A separate poll belongs to each task; a newer task cannot be stopped by an old finally.
+    activeCourseGenerationId = progressId;
+    renderCourseGeneration({ status: "running", step: 1, stage: "正在提交课程生成任务", detail: title });
+    task.pollTimer = setTimeout(() => pollGenerationTask(task, progressId), 200);
+    try {
+      const course = await request("/courses", "POST", { title, plan, progressId });
+      task.resultCourseId = course.id;
+      if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "completed", step: 5, stage: "课程已生成并保存", detail: "请在课程列表或任务状态中打开；不会自动切换当前页面。" });
+      await refreshCourseList();
+      if (document.body.dataset.view === "home") renderHomeCourses();
+      showToast("课程已保存，可在任务状态或课程列表中打开");
+      return course;
+    } catch (e) {
+      if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "failed", step: task.progress?.step || 1, stage: "课程生成失败", detail: e.message });
+      throw e;
+    } finally {
+      clearTimeout(task.pollTimer);
+      if (activeCourseGenerationId === progressId) activeCourseGenerationId = "";
+    }
+  });
 }
 
 createFromHome = async function () {
   const topic = el("homeTopic").value.trim();
-  if (!topic) {
-    showToast("请输入课程主题与学习目标");
-    el("homeTopic").focus();
-    return;
-  }
-  if (pendingRequest) return;
-  const button = el("homeCreateBtn");
-  button.disabled = true;
-  button.textContent = "正在制定计划…";
-  el("homeCreateStatus").textContent = "先生成可编辑的调研计划。";
+  if (!topic) { showToast("请输入课程主题与学习目标"); el("homeTopic").focus(); return; }
   el("topicInput").value = topic;
-  try {
-    const result = await handleCraftCourse();
-    if (result === "planned") el("homeCreateStatus").textContent = "请在弹窗中确认调研计划；确认后才生成课程。";
-    else if (result === "failed") el("homeCreateStatus").textContent = "未能制定调研计划，请查看错误提示并重试。";
-  } finally {
-    button.disabled = false;
-    button.textContent = "生成课程";
-  }
+  el("homeCreateStatus").textContent = "正在制定计划，可继续浏览；稍后可在任务状态重新打开。";
+  return handleCraftCourse();
 };
 
 window.addEventListener("DOMContentLoaded", updateResearchScopeHint);

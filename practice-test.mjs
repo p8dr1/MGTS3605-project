@@ -9,6 +9,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import { validatePractice, generatePractice } from "./practice.mjs";
+import { reaAction } from "./rea.mjs";
 
 const questions = () => Array.from({ length: 10 }, (_, i) => i < 8
   ? { type: "choice", question: `选择题${i + 1}：什么是纳什均衡？`, options: ["任何一方单独偏离都不能获益", "收益总和最大", "人人合作", "收益相等"], answer: 0, explanation: "第一步：固定其他人的策略。第二步：比较单方偏离收益；没有获利偏离才是纳什均衡。其余选项均不是定义。", sourceIds: ["P1"], origin: "adapted" }
@@ -40,6 +41,48 @@ test("Insufficient retrieval or invalid generation retains the previous practice
   await assert.rejects(generatePractice({ ...base, retrieve: async () => ({ name: "课件", sources: [source] }), llm: async () => ({ insufficient: true }) }), /不足/);
   assert.equal(c.units[0].lessons[0].practice.id, "old");
   assert.equal(saved, false);
+});
+
+test("Multi-document practice carries the lesson chapter and preserves all selected sources", async () => {
+  const course = { id: "multi", structureVersion: 2, title: "课程", units: [{ id: "chapter", title: "第二章", lessons: [{ id: "lesson", title: "知识点", slides: [] }] }] };
+  let args, saved;
+  const result = await generatePractice({ course, lessonId: "lesson", documentIds: ["doc-a", "doc-b"],
+    retrieve: async (...value) => { args = value; return { name: "w2.pdf、补充.pdf", sources: [source, { ...source, id: "P2", documentId: "doc-b" }] }; },
+    llm: async () => ({ questions: questions() }), get: () => structuredClone(course), save: (value) => { saved = value; }, event() {},
+  });
+  assert.deepEqual(args[1], ["doc-a", "doc-b"]);
+  assert.equal(args[3], "chapter");
+  assert.deepEqual(result.documentIds, ["doc-a", "doc-b"]);
+  assert.equal(saved.units[0].lessons[0].practice.sources.length, 2);
+});
+
+test("Background generation preserves concurrent study and notes, but rejects changed lesson content", async () => {
+  for (const kind of ["practice", "deepen"]) {
+    for (const changed of [false, true]) {
+      const course = { id: "background", title: "课程", units: [{ title: "单元", lessons: [{ id: "lesson", title: "讲次", slides: [{ title: "原始内容", bullets: [] }] }] }] };
+      let latest = structuredClone(course), saved = false, release, started;
+      const ready = new Promise((resolve) => { started = resolve; });
+      const llm = () => { started(); return new Promise((resolve) => { release = resolve; }); };
+      const deps = { llm, get: () => structuredClone(latest), save: (value) => { latest = value; saved = true; }, event() {} };
+      const work = kind === "practice"
+        ? generatePractice({ ...deps, course, lessonId: "lesson", documentId: "doc", retrieve: async () => ({ name: "课件", sources: [source] }) })
+        : reaAction({ ...deps, action: "deepen", c: course, b: { lesson: "lesson" } });
+      await ready;
+      latest.notes = { lesson: "等待期间的新笔记" };
+      latest.study = { lesson: { stage: "test", count: 1, stages: { lecture: true } } };
+      if (changed) latest.units[0].lessons[0].slides[0].title = "新版内容";
+      const rejected = changed ? assert.rejects(work, (error) => error.status === 409 && /内容已变化/.test(error.message)) : null;
+      release(kind === "practice" ? { questions: questions() } : { slides: [{ title: "深入讲解", bullets: [] }] });
+      if (changed) { await rejected; assert.equal(saved, false); }
+      else {
+        await work;
+        assert.equal(saved, true);
+        assert.equal(latest.notes.lesson, "等待期间的新笔记");
+        assert.equal(latest.study.lesson.stage, "test");
+        assert.equal(latest.study.lesson.stages.lecture, true);
+      }
+    }
+  }
 });
 
 const json = (res, value) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
@@ -144,6 +187,7 @@ test("Practice UI renders ten complete questions, escaped sources and self-asses
   const practice = { id: "practice", documentName: "<课件>", sources: [{ ...source, text: "<script>not code</script>" }], questions: questions().map((q, i) => ({ ...q, id: `q${i + 1}`, question: `<题${i}>` })) };
   const nodes = { quizBody: { innerHTML: "" }, practiceResult: { innerHTML: "" } };
   const context = vm.createContext({ activeCourse: { attempts: [] }, quizAnswers: [], currentLesson: () => ({ id: "l" }), el: (id) => nodes[id], escapeHTML: (v) => String(v).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"), button: (label) => `<button>${label}</button>`, renderMathInContainer() {} });
+  vm.runInContext(script.slice(script.indexOf("function isCanvasLocalSource("), script.indexOf("function researchSources(")), context);
   vm.runInContext(script.slice(script.indexOf("function practiceSourcesHtml("), script.indexOf("async function submitLessonPractice(")), context);
   context.renderLessonPractice(practice, "");
   assert.equal((nodes.quizBody.innerHTML.match(/<article/g) || []).length, 10);

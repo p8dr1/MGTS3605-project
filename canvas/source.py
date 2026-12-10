@@ -513,10 +513,46 @@ def course_work(course, remote, selected, previous=(), importing=False, term=Non
     return {"updateSnapshot":snapshot,"work":index if assignments is not None or extra else None}
 
 
+def read_material(payload):
+    """Offline only. Node supplies an authorized cache key and the fixed content digest."""
+    key, expected = payload.get("cacheKey", ""), payload.get("sha256", "")
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}\.[a-z0-9]{1,12}", key):
+        raise ValueError("资料缓存标识无效")
+    if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise ValueError("固定版本校验值无效")
+    directory = CACHE / "files"
+    raw = directory / key
+    for candidate in (CACHE, directory, raw):
+        if candidate.is_symlink():
+            raise ValueError("资料路径不可用")
+    if raw.resolve() != CACHE.parent.resolve() / "canvas" / "files" / key or not raw.is_file():
+        raise ValueError("资料路径不可用")
+    fd = os.open(raw, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as stream:
+        blob = stream.read(MAX_FILE + 1)
+    if len(blob) > MAX_FILE or hashlib.sha256(blob).hexdigest() != expected:
+        raise ValueError("固定版本原件缺失或校验失败")
+    suffix = Path(key).suffix.lower()
+    if suffix not in DOC_TYPES:
+        raise ValueError("此格式不支持正文读取")
+    entries, _ = sections(io.BytesIO(blob), suffix, False)
+    result = [{"text": entry["text"][offset:offset + 6000], "pageNumber": entry.get("page"),
+               "chunkId": f"{index}:{offset // 6000}"}
+              for index, entry in enumerate(entries) for offset in range(0, len(entry["text"]), 6000)]
+    query = payload.get("query", "")
+    if isinstance(query, dict):
+        query = query.get("query", query.get("text", ""))
+    if isinstance(query, str) and query.strip():
+        terms = re.findall(r"[\w一-鿿]+", query.casefold())[:40]
+        scored = sorted(enumerate(result), key=lambda row: -sum(term in row[1]["text"].casefold() for term in terms))
+        result = [entry for _, entry in scored[:6]]
+    return result[:6]
+
+
 if __name__ == "__main__":
     try:
         p = argparse.ArgumentParser()
-        p.add_argument("command", choices=["bind","forget","courses","course-files","import-course","append-files","lessons","catalog","updates","status","identify-upload","local-work","prepare","local"])
+        p.add_argument("command", choices=["bind","forget","courses","course-files","import-course","append-files","lessons","read-material","catalog","updates","status","identify-upload","local-work","prepare","local"])
         p.add_argument("--file", nargs=2, action="append", default=[], metavar=("ID","PATH"))
         args = p.parse_args()
         payload = json.load(sys.stdin)
@@ -538,6 +574,8 @@ if __name__ == "__main__":
         elif args.command == "local-work":
             from local_files import apply_uploads
             out = apply_uploads(payload["courseId"],payload["files"],payload["work"],payload.get("term"))
+        elif args.command == "read-material":
+            out = read_material(payload)
         elif args.command == "lessons":
             from lessons import build_lessons
             out = build_lessons(payload["files"], CACHE / "files", sections)

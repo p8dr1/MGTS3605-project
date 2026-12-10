@@ -342,6 +342,45 @@ test("REA persistence, stage-specific grading, import and access boundaries", as
     await rm(data, { recursive: true, force: true });
   }
 });
+test("Regeneration refuses stale source content without overwriting concurrent notes", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "rea-regenerate-race-"));
+  let release, entered;
+  const ready = new Promise((resolve) => { entered = resolve; });
+  const stub = http.createServer(async (req, res) => {
+    for await (const chunk of req) {}
+    entered();
+    await new Promise((resolve) => { release = resolve; });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ title: "课程", units: [{ title: "单元", lessons: [{ title: "旧请求生成", slides: [{ title: "旧生成内容", bullets: [], narration: "讲解" }], quiz: [] }] }] }) } }] }));
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  let app, db;
+  try {
+    app = await start(dir, { LLM_BASE_URL: `http://127.0.0.1:${stub.address().port}`, LLM_API_KEY: "race-fixture-only" });
+    const course = (await request("/courses")).data[0];
+    const lesson = course.units[0].lessons[0];
+    const work = request(`/courses/${course.id}/regenerate`, "POST", { lesson: lesson.id });
+    await ready;
+    db = new DatabaseSync(path.join(dir, "app.sqlite"));
+    course.units[0].lessons[0].slides[0].title = "新版讲次";
+    course.notes[lesson.id] = "同时保存的笔记";
+    db.prepare("UPDATE courses SET body=? WHERE id=?").run(JSON.stringify(course), course.id);
+    release();
+    const result = await work;
+    assert.equal(result.status, 409);
+    assert.match(result.data.error, /内容已变化/);
+    const latest = (await request(`/courses/${course.id}`)).data;
+    assert.equal(latest.units[0].lessons[0].slides[0].title, "新版讲次");
+    assert.equal(latest.notes[lesson.id], "同时保存的笔记");
+  } finally {
+    release?.();
+    db?.close();
+    await app?.stop();
+    await new Promise((resolve) => stub.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("REA model generation, contextual interruption, deepen cache and regeneration", async () => {
   const data = await mkdtemp(path.join(tmpdir(), "rea-live-test-"));
   let app,

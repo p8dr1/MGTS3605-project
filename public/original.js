@@ -505,6 +505,10 @@
       const course = UNIVERSAL_COURSES[appState.currentCourseKey];
       const container = document.getElementById("courseOutlineContainer");
       container.innerHTML = "";
+      if (course.chapters && typeof renderChapterOutline === "function") {
+        renderChapterOutline(course);
+        return;
+      }
 
       let totalStages = 0;
       let doneStages = 0;

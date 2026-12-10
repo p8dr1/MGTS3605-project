@@ -88,6 +88,7 @@ export async function reaAction({
   }
   if (action === "deepen") {
     if (!l.deepSlides) {
+      const sourceContent = JSON.stringify([l.title, l.slides, l.sourceKey]);
       const x = await llm(
         [
           {
@@ -115,12 +116,13 @@ export async function reaAction({
         )
       )
         throw new Error("深入讲解格式有误");
-      l.deepSlides = x.slides;
       const latest = get(c.id);
-      latest.units
-        .flatMap((u) => u.lessons)
-        .find((x) => x.id === l.id).deepSlides = x.slides;
+      const current = latest.units.flatMap((u) => u.lessons).find((x) => x.id === l.id);
+      if (!current || sourceContent !== JSON.stringify([current.title, current.slides, current.sourceKey]))
+        throw Object.assign(new Error("讲次内容已变化，本次深入讲解未保存，请重新生成"), { status: 409 });
+      current.deepSlides = x.slides;
       save(latest);
+      return current.deepSlides;
     }
     return l.deepSlides;
   }

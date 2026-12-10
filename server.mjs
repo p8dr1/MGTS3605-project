@@ -1,8 +1,10 @@
+import { createCanvasMaterials } from "./canvas/materials.mjs";
 import { createUpdateTracker } from "./canvas/updates.mjs";
 import { canvasRoutes } from "./canvas/routes.mjs";
 import { reaAction } from "./rea.mjs";
 import { callModel, supportsNativeDeepSeek } from "./model-client.mjs";
 import { createSettings, checkSettingsRequest } from "./settings.mjs";
+import { blankCourse, initializeChapters, addChapter, chapterUnit, chapterTitle, canvasLearningUnits } from "./chapters.mjs";
 import { generatePractice } from "./practice.mjs";
 import { createPdfWorkflow } from "./bailian-pdf.mjs";
 import {
@@ -376,7 +378,9 @@ function send(res, status, x) {
   });
   res.end(JSON.stringify(x));
 }
+const canvasMaterials = createCanvasMaterials({ db, data, get, save });
 const pdfWorkflow = createPdfWorkflow({
+  canvasMaterials,
   db,
   data,
   config,
@@ -427,17 +431,24 @@ function saveCanvasCourse(canvas, generated, snapshot, work, localChange=false, 
     id, created: new Date().toISOString(), units: [], notes: {}, progress: {}
   };
   const legacyFiles = course.canvas?.files || [];
-  const previousKeys = new Map(course.units.map(unit => [unit.id, unit.sourceKey]));
-  const valid = new Set(generated.units.filter(unit => previousKeys.get(unit.id) === unit.sourceKey).map(unit => unit.id));
-  for (const field of ["study","progress","conversations"]) {
-    course[field] = Object.fromEntries(Object.entries(course[field] || {}).filter(([id]) => valid.has(id)));
-  }
-  course.attempts = (course.attempts || []).filter(attempt => valid.has(attempt.lesson));
-  if (!valid.has(course.lastLesson)) delete course.lastLesson;
-  Object.assign(course, {title: canvas.name, canvas, units: generated.units, defaultUnitId:generated.units[0]?.id,
-    canvasLearning: {version:1, unavailable:generated.unavailable}});
   db.exec("BEGIN");
   try {
+    // Register against the previous files first: old citations must never resolve to replacement bytes.
+    if (course.canvas) canvasMaterials.register(course);
+    if (course.structureVersion !== 2) {
+      const previousKeys = new Map(course.units.map(unit => [unit.id, unit.sourceKey]));
+      const valid = new Set(generated.units.filter(unit => previousKeys.get(unit.id) === unit.sourceKey).map(unit => unit.id));
+      for (const field of ["study", "progress", "conversations"])
+        course[field] = Object.fromEntries(Object.entries(course[field] || {}).filter(([id]) => valid.has(id)));
+      course.attempts = (course.attempts || []).filter(attempt => valid.has(attempt.lesson));
+      if (!valid.has(course.lastLesson)) delete course.lastLesson;
+      course.units = generated.units;
+      course.defaultUnitId = generated.units[0]?.id;
+    }
+    Object.assign(course, { title: canvas.name, canvas,
+      canvasLearning: { version: 1, unavailable: generated.unavailable || [] },
+      canvasLearningSnapshot: structuredClone({ version: 1, units: generated.units, unavailable: generated.unavailable || [] }) });
+    canvasMaterials.register(course);
     save(course);
     if (snapshot) updateTracker.record(id, snapshot, legacyFiles.filter(f=>f.origin!=="local"), work);
     else if(localChange)updateTracker.setLocalWork(id,work,legacyFiles.filter(f=>f.origin!=="local"));
@@ -481,7 +492,7 @@ const server = http.createServer(async (req, res) => {
       if (
         req.method === "GET" &&
         parts[3] &&
-        !["pdf-documents", "pdf-jobs", "evidence"].includes(parts[3])
+        !["pdf-documents", "pdf-jobs", "evidence", "canvas-materials"].includes(parts[3])
       )
         return send(res, 405, { error: "此接口需要 POST 请求" });
       if (
@@ -652,16 +663,66 @@ const server = http.createServer(async (req, res) => {
               const c = JSON.parse(x.body);
               if (url.searchParams.get("view") !== "cards") return c;
               const {id,title,description,seedKey,created,version,versionOf} = c;
-              return {id,title,description,seedKey,created,version,versionOf, unitCount:c.units.length,
+              return {id,title,description,seedKey,created,version,versionOf, structureVersion:c.structureVersion, unitCount:c.units.length,
                 lessonCount:c.units.reduce((sum,u) => sum + u.lessons.length, 0),
                 completedStages:Object.values(c.study || {}).reduce((sum,state) => sum + Object.values(state.stages || {}).filter(Boolean).length, 0),
                 canvas:c.canvas ? {id:c.canvas.id,fileCount:c.canvas.files.length} : null};
             }),
         );
       }
+      if (url.pathname === "/api/courses/blank") {
+        if (req.method !== "POST") return send(res, 405, { error: "需要POST" });
+        const course = blankCourse(b.title);
+        save(course);
+        return send(res, 201, course);
+      }
       if (parts[1] === "courses" && parts[2]) {
         let c = get(parts[2]);
         const action = parts[3];
+        if (action === "chapter-mode" && parts[4] === "init" && parts.length === 5) {
+          if (req.method !== "POST") return send(res, 405, { error: "需要POST" });
+          const converted = c.structureVersion !== 2;
+          db.exec("BEGIN");
+          try {
+            if (converted) {
+              if (c.canvas) canvasMaterials.register(c);
+              initializeChapters(c);
+              pdfWorkflow.initializeChapterDocuments(c, c.units[0].id);
+              if (c.canvas) canvasMaterials.associate(c, c.units[0].id, canvasMaterials.list(c).filter((item) => item.current && item.available).map((item) => item.versionId));
+              save(c);
+            }
+            db.exec("COMMIT");
+          } catch (error) { db.exec("ROLLBACK"); throw error; }
+          return send(res, 200, c);
+        }
+        if (action === "canvas-materials") {
+          if (req.method !== "GET") return send(res, 405, { error: "需要GET" });
+          if (parts.length === 6 && parts[5] === "file")
+            return await canvasMaterials.serve(req, res, c, parts[4]);
+          if (parts.length === 4)
+            return send(res, 200, canvasMaterials.list(c, url.searchParams.get("unitId") || undefined));
+          return send(res, 404, { error: "资料版本接口不存在" });
+        }
+        if (action === "units") {
+          if (parts.length === 4 && req.method === "POST") {
+            addChapter(c, b.title);
+            save(c);
+            return send(res, 201, c);
+          }
+          const unit = chapterUnit(c, parts[4]);
+          if (parts.length === 5 && req.method === "PATCH") {
+            unit.title = chapterTitle(b.title);
+            save(c);
+            return send(res, 200, c);
+          }
+          if (parts.length === 6 && parts[5] === "documents" && req.method === "POST")
+            return send(res, 200, pdfWorkflow.associateDocuments(c, unit.id, b.documentIds));
+          if (parts.length === 6 && parts[5] === "canvas-materials" && req.method === "POST")
+            return send(res, 200, canvasMaterials.associate(c, unit.id, b.versionIds));
+          if (parts.length === 6 && parts[5] === "generate" && req.method === "POST")
+            return send(res, 202, pdfWorkflow.generateChapter(c, unit.id, b));
+          return send(res, 405, { error: "章节接口方法不正确" });
+        }
         if (["study", "interrupt", "attempt", "deepen", "practice-self-assessment"].includes(action)) {
           if (req.method !== "POST")
             return send(res, 405, { error: "需要POST" });
@@ -674,12 +735,16 @@ const server = http.createServer(async (req, res) => {
         if (action === "practice" && parts.length === 4) {
           if (req.method !== "POST") return send(res, 405, { error: "需要POST" });
           if (!config.key) throw new Error("请先配置 LLM_API_KEY 并重启服务");
-          return send(res, 200, await generatePractice({ course: c, lessonId: b.lesson, documentId: b.documentId, retrieve: pdfWorkflow.retrieveForPractice, llm, get, save, event }));
+          return send(res, 200, await generatePractice({ course: c, lessonId: b.lesson, documentId: b.documentId, documentIds: b.documentIds, versionIds: b.versionIds, consentCanvas: b.consentCanvas, retrieve: pdfWorkflow.retrieveForPractice, llm, get, save, event }));
         }
         if (!action) {
           if (req.method === "DELETE") {
             db.prepare("DELETE FROM courses WHERE id=?").run(c.id);
             return send(res, 200, { ok: true });
+          }
+          if (req.method === "GET" && url.searchParams.get("view") === "canvas-snapshot") {
+            if (!c.canvas) return send(res, 404, { error: "此课程没有 Canvas 自动快照" });
+            return send(res, 200, { ...c, units: canvasLearningUnits(c), structureVersion: 1, readOnlySnapshot: true });
           }
           return send(res, 200, c);
         }
@@ -720,6 +785,7 @@ const server = http.createServer(async (req, res) => {
             lesson: String(b.lesson || ""),
             question: b.question,
             scope: b.scope,
+            consentCanvas: b.consentCanvas,
             action: b.action,
             context: typeof b.context === "string" ? b.context : "",
             history,
@@ -756,7 +822,7 @@ const server = http.createServer(async (req, res) => {
           if (parts.length === 6 && parts[5] === "retry" && req.method === "POST")
             return send(res, 202, pdfWorkflow.retry(c, parts[4]));
           if (req.method === "GET" && !parts[4])
-            return send(res, 200, pdfWorkflow.listDocuments(c));
+            return send(res, 200, pdfWorkflow.listDocuments(c, url.searchParams.get("unitId") || undefined));
           return send(res, 405, { error: "PDF 教材接口方法不正确" });
         }
         if (action === "pdf-jobs") {
@@ -825,6 +891,7 @@ const server = http.createServer(async (req, res) => {
             .flatMap((u) => u.lessons)
             .find((l) => l.id === b.lesson);
           if (!l) throw new Error("讲次不存在");
+          const sourceContent = JSON.stringify([l.title, l.slides, l.sourceKey]);
           const result = validate(
             await llm(
               [
@@ -848,6 +915,8 @@ const server = http.createServer(async (req, res) => {
           const updatedLesson = c.units
             .flatMap((u) => u.lessons)
             .find((x) => x.id === l.id);
+          if (!updatedLesson || sourceContent !== JSON.stringify([updatedLesson.title, updatedLesson.slides, updatedLesson.sourceKey]))
+            throw Object.assign(new Error("讲次内容已变化，本次重生成未保存，请重新打开新版讲次"), { status: 409 });
           Object.assign(updatedLesson, result.units[0].lessons[0], {
             id: l.id,
           });

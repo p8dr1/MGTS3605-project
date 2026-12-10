@@ -197,13 +197,14 @@ async function showImportedCourse(directory){
     item.append(link);if(f.origin==="local")item.append(node("small",f.role==="assignment"?"本地作业":"本地课件"));return item;
   }));
   if(!courseImport.files.length)$("importedFileList").append(node("li","本次未选择课件。"));
+  $("myChapters").href="/?"+new URLSearchParams({course:"canvas-"+scopeId,chapters:"1"});
   const {units,unavailable}=directory;
   $("lessonCount").textContent=units.length+" 课";
   $("lessonList").replaceChildren(...units.map(unit=>{
     const link=node("a","");link.className="lessonEntry";
-    link.href="/?"+new URLSearchParams({course:"canvas-"+scopeId,lesson:unit.id});
+    link.href="/?"+new URLSearchParams({course:"canvas-"+scopeId,lesson:unit.lessonId || unit.id,...(Number(directory.structureVersion)===2?{canvasSnapshot:"1"}:{})});
     const label=node("div","");label.append(node("strong",unit.title),node("small",unit.boards+" 段板书"));
-    link.append(label,node("span",unit.started?"继续学习 →":"开始学习 →"));
+    link.append(label,node("span",Number(directory.structureVersion)===2?"预览自动课次（只读） →":unit.started?"继续学习 →":"开始学习 →"));
     return link;
   }));
   if(!units.length)$("lessonList").append(node("p","还没有可学习的课次。请导入含正文的讲义，例如 PDF 或 PPTX。"));

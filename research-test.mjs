@@ -75,6 +75,27 @@ function groundedWriter(messages) {
   };
 }
 
+test("Chapter research restricts adopted sources and PDF retrieval to the selected knowledge chapter", async () => {
+  const course = fixtureCourse();
+  course.structureVersion = 2;
+  course.units[0].lessons[0].sourceIds = ["P1"];
+  course.units[0].sourceIds = ["P1"];
+  course.units.push({ id: "other", title: "另一章", sourceIds: ["P2"], lessons: [] });
+  course.research.sources = [
+    { id: "P1", kind: "pdf", documentId: "doc-one", fileName: "w2.pdf", text: "边际效用需要在条件下分析。" },
+    { id: "P2", kind: "pdf", documentId: "doc-two", fileName: "w3.pdf", text: "另一章不应被检索" },
+  ];
+  let selected;
+  const session = await answerLearningQuestion({
+    course, lesson: "l0", question: "边际效用条件？", scope: "textbook", config: {}, searchConfig,
+    llm: { planner, writer: groundedWriter },
+    pdfRetrieve: async (_course, _query, _topK, unitId) => { selected = unitId; return { items: [], warnings: [] }; },
+  });
+  assert.equal(selected, "u0");
+  assert.ok(session.evidence.some((item) => item.documentId === "doc-one"));
+  assert.ok(!session.evidence.some((item) => item.documentId === "doc-two"));
+});
+
 test("course-only research does not call textbook or web retrieval", async () => {
   let localCalls = 0;
   let pdfCalls = 0;
@@ -577,7 +598,7 @@ test("display patch keeps upload button visible and evidence selection accessibl
   for (const id of ["courseGenerationProgress", "courseGenerationStage", "courseGenerationStep", "courseGenerationDetail"])
     assert.ok(html.includes(`id="${id}"`));
   assert.equal((html.match(/data-course-generation-step=/g) || []).length, 5);
-  for (const text of ["data-evidence-select", "evidenceSelectAll", "adoptSelectedEvidence", "rejectSelectedEvidence", "updateEvidenceSelectionUI", "centerIds: ids", "beginCourseGenerationProgress(progressId)", "progressId }"])
+  for (const text of ["data-evidence-select", "evidenceSelectAll", "adoptSelectedEvidence", "rejectSelectedEvidence", "updateEvidenceSelectionUI", "centerIds: ids", "pollGenerationTask(task, progressId)", "progressId }"])
     assert.ok(research.includes(text), text);
   assert.ok(integration.includes("pollCourseGeneration"));
   assert.ok(server.includes("courseGenerationProgress"));

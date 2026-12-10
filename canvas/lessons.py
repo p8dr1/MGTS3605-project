@@ -114,7 +114,7 @@ def make_slide(page, file, deep=False):
             prompt = "先用一句话解释这个要点，再选出原文中最能支持你解释的一句。"
         points = [prompt, *points]
     return {"title": title, "bullets": points, "narration": " ".join(points),
-            "canvasSource": {"fileId": str(file["id"]), "locator": entry["locator"],
+            "canvasSource": {"fileId": str(file["id"]), "sourceKey": file.get("cacheKey"), "locator": entry["locator"],
                              "page": entry.get("page"), "excerpt": entry["text"][:850]}}
 
 
@@ -168,6 +168,8 @@ def build_lessons(files, directory, extract_sections):
                 continue
             try:
                 path = directory / cache_key
+                if directory.is_symlink() or directory.parent.is_symlink() or path.is_symlink() or path.resolve().parent != directory.resolve():
+                    raise ValueError("unsafe cache path")
                 if path.stat().st_size > 64 * 1024**2:
                     raise ValueError("too large")
                 entries, clipped = extract_sections(path, suffix, False)
@@ -183,7 +185,8 @@ def build_lessons(files, directory, extract_sections):
             primary = teaching_sequence(pages, 7)
             primary_ids = {id(p) for p in primary}
             deep = teaching_sequence([p for p in pages if id(p) not in primary_ids] or pages, 4)
-            lesson = {"id": lesson_id, "title": title, "slides": [make_slide(p, f) for p in primary],
+            lesson = {"id": lesson_id, "title": title, "sourceFileId": f["id"], "sourceKey": cache_key,
+                      "slides": [make_slide(p, f) for p in primary],
                       "deepSlides": [make_slide(p, f, True) for p in deep], "quiz": quiz_for(pages)}
             units.append((number, {"id":lesson_id, "title":title, "lessons":[lesson],
                                    "sourceFileId": f["id"], "sourceKey":cache_key, "clipped":clipped}))

@@ -43,10 +43,12 @@ export function canvasRoutes({data, llm, configured, body, send, saveCanvasCours
   }
   function directory(course) {
     const {id,name,code,files} = course.canvas;
-    return {updates:updateTracker.get(course.id,remoteFiles(files)), modelAvailable:modelAvailable(), modelLabel, canvas:{id,name,code,files:files.map(({id,name,origin,role}) => ({id,name,origin,role}))}, units: course.units.map(u => ({
-      id:u.id, title:u.title, boards:u.lessons[0].slides.length, sourceFileId:u.sourceFileId,
+    const learning = course.canvasLearningSnapshot || { units: course.units, unavailable: course.canvasLearning?.unavailable || [] };
+    return {structureVersion:course.structureVersion, updates:updateTracker.get(course.id,remoteFiles(files)), modelAvailable:modelAvailable(), modelLabel, canvas:{id,name,code,files:files.map(({id,name,origin,role}) => ({id,name,origin,role}))}, units: learning.units.map(u => ({
+      id:u.id, lessonId:u.lessons[0]?.id, title:u.title, boards:u.lessons[0]?.slides?.length || 0, sourceFileId:u.sourceFileId,
+      snapshotUrl:`?canvasSnapshot=1&lesson=${encodeURIComponent(u.lessons[0]?.id || u.id)}`,
       started:Boolean(course.study?.[u.id]), clipped:u.clipped
-    })), unavailable:course.canvasLearning.unavailable};
+    })), unavailable:learning.unavailable || []};
   }
   const localModel = process.env.CANVAS_LOCAL_MODEL;
   const modelLabel = localModel ? "本机 "+localModel : "项目配置的模型";
@@ -293,7 +295,7 @@ export function canvasRoutes({data, llm, configured, body, send, saveCanvasCours
         const job=importing.get(courseId);
         if(job) await job;
         const current=getCourse("canvas-"+courseId);
-        const course=current.canvasLearning?.version===1 ? current :
+        const course=(current.canvasLearningSnapshot?.version===1 || (current.structureVersion!==2 && current.canvasLearning?.version===1)) ? current :
           await courseJob(courseId, () => generate(current.canvas));
         return send(res,200,directory(course));
       }
