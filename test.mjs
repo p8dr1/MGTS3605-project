@@ -1001,3 +1001,68 @@ test("本地上传在离线课程中识别正文、更新资料并保留个人�
     assert((await calendar()).some(a=>a.id===offline.assignmentId));
   }finally{await app?.stop();db.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test("Canvas 同时整理两讲，重启后只重试失败或变更的讲次", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(),"canvas-model-reuse-"));
+  const db = new DatabaseSync(path.join(dir,"app.sqlite"));
+  db.exec("CREATE TABLE canvas_binding(id INTEGER PRIMARY KEY,bound INTEGER);INSERT INTO canvas_binding VALUES(1,1)");
+  db.close();
+  const calls = [];
+  let active = 0, peak = 0, failOnce = true;
+  const stub = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const payload = JSON.parse(JSON.parse(Buffer.concat(chunks)).messages.at(-1).content);
+    calls.push(payload.unitTitle);
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve,30));
+    active--;
+    const slides = Array.from({length:payload.requiredSlideCount}, () => ({title:payload.unitTitle}));
+    if (failOnce && payload.unitTitle === "抽样分布") {
+      failOnce = false;
+      slides.length = 0;
+    }
+    res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({slides})}}]}));
+  });
+  await new Promise(resolve => stub.listen(0,"127.0.0.1",resolve));
+  const env = {SJTU_CANVAS_CLIENT:path.join(import.meta.dirname,"canvas/fixtures/homework-client.py"),
+    LLM_BASE_URL:"http://127.0.0.1:"+stub.address().port, LLM_API_KEY:"fixture", LLM_MODEL:"fixture-a"};
+  async function importLessons() {
+    const r = await request("/canvas/import-course","POST",{courseId:"61",selectedFileIds:["1","5","6"]});
+    assert.equal(r.status,200,JSON.stringify(r.data));
+    return (await request("/courses/canvas-61")).data.canvasLearningSnapshot.units;
+  }
+  let app;
+  try {
+    await writeFile(path.join(dir,"new-files"),"");
+    app = await start(dir,env);
+    const first = await importLessons();
+    assert.equal(peak,2);
+    assert.equal(calls.length,3);
+    assert.equal(first.filter(u=>u.modelEnhanced).length,2);
+    await app.stop();
+    app = await start(dir,env);
+    const second = await importLessons();
+    assert.deepEqual(calls.slice(3),["抽样分布"]);
+    assert(second.every(u=>u.modelEnhanced));
+    assert.deepEqual(first.map(u=>u.id),second.map(u=>u.id));
+    await writeFile(path.join(dir,"revision"),"overwrite");
+    const third = await importLessons();
+    assert.deepEqual(calls.slice(4),["统计学讲义"]);
+    for (const unit of third) {
+      const old = second.find(u=>u.id===unit.id);
+      if (unit.sourceFileId === "1") {
+        assert.notEqual(unit.sourceKey,old.sourceKey);
+        assert.equal(unit.lessons[0].slides[0].canvasSource.sourceKey,unit.sourceKey);
+      } else assert.deepEqual(unit,old);
+    }
+    await app.stop();
+    app = await start(dir,{...env,LLM_MODEL:"fixture-b"});
+    await importLessons();
+    assert.equal(calls.length,8);
+  } finally {
+    await app?.stop();
+    await new Promise(resolve=>stub.close(resolve));
+    await rm(dir,{recursive:true,force:true});
+  }
+});

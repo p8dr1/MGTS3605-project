@@ -1,6 +1,8 @@
 """Synthetic Canvas HTTPS responses for an isolated copy of the Windows test app."""
 import io
 import json
+import os
+from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,7 +36,10 @@ class FixtureTransport:
         url = request if isinstance(request, str) else request.full_url
         parts = urllib.parse.urlsplit(url)
         assert parts.netloc == "oc.sjtu.edu.cn"
-        if parts.path == "/files/7/download":
+        if parts.path == "/api/v1/courses/42/files":
+            with (Path(os.environ["DATA_DIR"]) / "file-list-reads").open("a") as log:
+                print("list", file=log)
+        if parts.path in ("/files/7/download", "/files/8/download"):
             assert isinstance(request, str)
             return io.BytesIO(pdf)
         if request.get_header("Authorization") != "Bearer synthetic-windows-fixture":
@@ -42,8 +47,11 @@ class FixtureTransport:
         data = {
             "/api/v1/users/self/profile": {"id": 11},
             "/api/v1/courses": [{"id": 42, "name": "统计学测试课"}],
-            "/api/v1/courses/42/files": [{"id": 7, "display_name": "抽样 讲义.pdf",
-                "size": len(pdf), "url": "https://oc.sjtu.edu.cn/files/7/download"}],
+            "/api/v1/courses/42/files": [
+                {"id": i, "display_name": name, "size": len(pdf), "locked_for_user": i == 9,
+                 "url": f"https://oc.sjtu.edu.cn/files/{i}/download?verifier=fixture-only"}
+                for i, name in [(7, "抽样 讲义.pdf"), (8, "统计方法.pdf"), (9, "未开放.pdf"), (10, "未勾选.pdf")]
+            ],
             "/api/v1/courses/42/assignments": [{"id": 9, "name": "练习",
                 "description": "Explain how a sample mean varies across repeated samples."}],
         }

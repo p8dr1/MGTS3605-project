@@ -1,6 +1,7 @@
 """交大 Canvas → 作业上下文。网页请求只接受 Canvas ID，下载经只读客户端。"""
 import argparse
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 import io
 import json
@@ -99,10 +100,14 @@ def courses():
     return course_rows(query("courses"))
 
 
-def binding_action(action, payload):
-    # This module is the shipped read-only client, independent of the legacy CLI override.
+def bundled_client():
     sys.path.insert(0, str(BUNDLED_CLIENT.parent))
     import canvas as client
+    return client
+
+
+def binding_action(action, payload):
+    client = bundled_client()
     if action == "forget":
         client.app_keychain("delete")
         return {}
@@ -117,11 +122,32 @@ def binding_action(action, payload):
     return rows
 
 
-def course_files(course):
+def course_files(course, rows=None):
+    from_cli = rows is None
+    if from_cli:
+        rows = query("files", course)
     return [{
         "id": str(f["id"]), "name": f["display_name"], "updatedAt": f.get("updated_at"),
-        "size": f.get("size"), "folderId": str(f["folder_id"]) if f.get("folder_id") is not None else None, "url": f["html_url"]
-    } for f in query("files", course) if not f.get("hidden_for_user") and not f.get("locked_for_user")]
+        "size": f.get("size"), "folderId": str(f["folder_id"]) if f.get("folder_id") is not None else None,
+        "url": f["html_url"] if from_cli else f"{BASE}/courses/{course}/files/{f['id']}"
+    } for f in rows if not f.get("hidden_for_user") and not f.get("locked_for_user")]
+
+
+def import_catalog(course):
+    if not os.environ.get("HYPERKNOW_CANVAS_SLOT"):
+        return course_files(course), None
+    client = bundled_client()
+    rows = client.collect(f"courses/{course}/files", {"per_page": 100}, client.token_from_keychain())
+    visible = course_files(course, rows)
+    by_id = {str(row["id"]): row for row in rows}
+    if len(by_id) != len(rows):
+        raise ValueError("课程文件清单中出现重复编号，请刷新后重试。")
+
+    # Signed download URLs stay inside this request. Only the normal course file links leave the bridge.
+    def download(fid, destination):
+        client.download_file(by_id[fid], destination)
+
+    return visible, download
 
 
 def submitted_by_student(a):
@@ -267,7 +293,7 @@ def sections(path, suffix, attachment):
     return result, clipped[0]
 
 
-def cache_file(course, f, *, local=None, assignment=None):
+def cache_file(course, f, *, local=None, assignment=None, download=None):
     fid = f["id"]
     size = f.get("size")
     key = hashlib.sha256(json.dumps([course, fid, f.get("updatedAt"), size]).encode()).hexdigest()
@@ -283,6 +309,8 @@ def cache_file(course, f, *, local=None, assignment=None):
             if size is None or candidate.stat().st_size != size or candidate.name != f["name"]:
                 raise ValueError("本地文件与 Canvas 名称或大小不符")
             shutil.copyfile(candidate, target)
+        elif download is not None:
+            download(fid, target)
         else:
             args = ["download", course, fid, target]
             if assignment:
@@ -295,22 +323,25 @@ def cache_file(course, f, *, local=None, assignment=None):
     return raw
 
 
-def cache_selected(course, remote, chosen):
+def cache_selected(course, remote, chosen, download):
     files = {f["id"]: f for f in remote}
     if not isinstance(chosen, list):
         raise ValueError("请选择要导入的课件。")
     ids = list(dict.fromkeys(positive(i) for i in chosen))
     if set(ids) - files.keys():
         raise ValueError("可访问的课件清单已变化，请刷新清单后重新选择。")
-    imported = []
-    for fid in ids:
+    def save(fid):
         f = files[fid]
         try:
-            raw = cache_file(course, f)
-        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            raw = cache_file(course, f, download=download)
+        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError(f"未能保存《{f['name']}》，请重试或取消勾选这份文件。") from exc
-        imported.append({**f, "cacheKey": raw.name})
-    return imported
+        return {**f, "cacheKey": raw.name}
+
+    if download is None or len(ids) < 2:
+        return [save(fid) for fid in ids]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return list(pool.map(save, ids))
 
 
 def import_course(payload):
@@ -318,14 +349,14 @@ def import_course(payload):
     info = next((c for c in courses() if c["id"] == course), None)
     if info is None:
         raise ValueError("这门课已不可访问，请重新选择。")
-    remote = course_files(course)
-    imported = cache_selected(course, remote, payload.get("selectedFileIds"))
+    remote, download = import_catalog(course)
+    imported = cache_selected(course, remote, payload.get("selectedFileIds"), download)
     return {**info, "files": imported, **course_work(course, remote, imported, importing=True, term=info.get("term"))}
 
 
 def append_files(payload):
     course = positive(payload["courseId"])
-    remote = course_files(course)
+    remote, download = import_catalog(course)
     visible = {f["id"]: f for f in remote}
     changes = payload["changes"]
     for change in changes:
@@ -336,7 +367,7 @@ def append_files(payload):
             raise ValueError("Canvas 课件在勾选后又有变化，请重新检查更新。")
         if old_id and old_id != fid and old_id in visible:
             raise ValueError("Canvas 上的旧课件已恢复，请重新检查更新。")
-    downloaded = cache_selected(course, remote, [c["file"]["id"] for c in changes])
+    downloaded = cache_selected(course, remote, [c["file"]["id"] for c in changes], download)
     replacements = {c["previousId"]: f for c, f in zip(changes, downloaded) if c["previousId"]}
     selected = []
     for old in payload["importedFiles"]:
