@@ -460,7 +460,8 @@ function saveCanvasCourse(canvas, generated, snapshot, work, localChange=false, 
   }
   return course;
 }
-const handleCanvas = canvasRoutes({data, llm, saveCanvasCourse, binding, updateTracker, getCourse:get, configured: () => Boolean(config.key), body, send});
+const handleCanvas = canvasRoutes({data, llm, saveCanvasCourse, binding, updateTracker, getCourse:get, configured: () => Boolean(config.key),
+  modelProfile: () => [config.protocol, config.base, config.model], body, send});
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost"),
