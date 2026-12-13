@@ -111,7 +111,7 @@ js=js.replace('const visualControls = stage === "lecture" && !course.readOnlySna
   .replace('    directory.hidden = !course.canvas;', '    directory.hidden = !course.canvas;\n    el("webDelete").hidden=!course.webMaterials;');
 save("site/integration.js",js);
 const researchUI=read(repo+"public/research-ui.js")
-  .replaceAll("多轮搜索、打开网页、保存证据","检索网页摘要、保存证据")
+  .replaceAll("多轮搜索、打开网页、保存证据","检索资料、保存依据")
   .replace('const result = await request("/research-plans", "POST", { title });',
     'const result = serverMode?.magpie ? quickResearchPlan(title) : await request("/research-plans", "POST", { title });')
   .replace('  el("confirmPlanBtn").addEventListener', '  if(serverMode?.magpie) addSubscriptionActions(title);\n  el("confirmPlanBtn").addEventListener')
@@ -124,7 +124,7 @@ const researchUI=read(repo+"public/research-ui.js")
   .replace('const key = `course:', 'const key = `course:${modelOnly?"direct":"web"}:')
   .replace('{ title, plan, progressId, draftId:', '{ title, plan, progressId, ...(modelOnly?{modelOnly:true}:{}), draftId:');
 if(!researchUI.includes("modelOnly:true") || !researchUI.includes("quickResearchPlan(title)") || !researchUI.includes("addSubscriptionActions(title)"))throw Error("Missing direct generation controls");
-save("site/research-ui.js",read("course-planner.js")+"\n"+researchUI);
+save("site/research-ui.js",read("subject-terms.mjs").replace(/^export /gm,"")+"\n"+read("course-planner.js")+"\n"+researchUI);
 save("site/canvas-ui.js",read(repo+"public/canvas-ui.js").replace('scopeId===null?library():showImportedCourse()', 'scopeId===null?library().then(()=>{ $("library").hidden=true; return openWork("demo",false); }):showImportedCourse()').replaceAll("本机原文匹配","示例原文匹配"));
 save("site/calendar.js",read(repo+"public/calendar.js").replace("导入一门 Canvas 课程后，作业会出现在这里。","请在桌面版使用 Canvas 同步作业与截止日期。网页版与桌面版的学习空间彼此独立。"));
 rmSync("site/canvas-import.js");

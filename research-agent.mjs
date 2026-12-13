@@ -85,6 +85,7 @@ function sourceQuality(source) {
   const text = `${source.title} ${source.snippet}`.toLowerCase();
   const url = source.url.toLowerCase();
   let score = Math.min(String(source.content || source.snippet).length, 3000) / 1500;
+  if (source.evidence) score += source.evidence.materialType === "textbook" ? 15 : 10;
   if (/\.edu(?:\.[a-z]{2,})?(?:\/|$)|\.ac\.|\.gov(?:\.[a-z]{2,})?(?:\/|$)|opencourseware|ocw\./.test(url)) score += 3;
   if (/doi\.org|arxiv\.org|springer|pearson|routledge|mitpress|oreilly|publisher|press/.test(url)) score += 2;
   if (/official|docs|documentation|官方|指南|教程|原理|综述|案例|应用|review|guide|tutorial|case study/.test(text)) score += 1;
@@ -105,7 +106,7 @@ async function executeWebResearch({ plan, config, search, read, operations, maxS
     query: searchQueryForProvider(step.query, config.provider),
   })).filter((step) => step.query);
   for (let round = 0; round < maxRounds; round++) {
-    const steps = providerSteps.filter((step) => !usedQueries.has(step.query)).slice(0, round === 0 ? 3 : 2);
+    const steps = providerSteps.filter((step) => !usedQueries.has(step.query)).slice(0, round === 0 || config.indexedEvidence ? 3 : 2);
     if (!steps.length) break;
     operations.push({ type: "decision", status: "started", detail: round === 0 ? "执行已确认的首轮调研计划" : "首轮证据仍有缺口，执行补充检索" });
     onProgress?.({ phase: "research", stage: round === 0 ? "正在执行首轮网页调研" : "正在补充检索证据缺口", detail: `第 ${round + 1} 轮 · ${steps.length} 个检索方向` });
@@ -134,6 +135,9 @@ async function executeWebResearch({ plan, config, search, read, operations, maxS
         }
         const candidate = {
           kind: "web",
+          // This is a per-task map produced by our own fixed catalogue. A
+          // search provider or a user-supplied plan cannot declare evidence.
+          evidence: config.indexedEvidence?.get(item),
           title: clean(item?.title, 300) || url,
           url,
           snippet: clean(item?.snippet, 1800),
@@ -149,11 +153,16 @@ async function executeWebResearch({ plan, config, search, read, operations, maxS
     }
     const completedSearches = settled.filter((result) => result.status === "fulfilled").length;
     const summariesOnly = config.fetchPages === false;
-    onProgress?.({ phase: "research", stage: summariesOnly ? "正在筛选检索摘要" : "本轮检索完成，正在读取候选网页", detail: `${completedSearches}/${steps.length} 个检索方向已返回 · ${candidates.length} 个候选来源` });
+    const stage = config.indexedEvidence ? "正在核对教材和检索结果" : summariesOnly ? "正在筛选检索摘要" : "本轮检索完成，正在读取候选网页";
+    onProgress?.({ phase: "research", stage, detail: `${completedSearches}/${steps.length} 个检索方向已返回 · ${candidates.length} 个候选来源` });
     candidates.sort((a, b) => sourceQuality(b) - sourceQuality(a));
-    const readable = candidates.slice(0, Math.min(4, maxSources));
+    const readable = candidates.slice(0, Math.min(config.indexedEvidence ? 6 : 4, maxSources));
     for (const [sourceIndex, source] of readable.entries()) {
-      if (summariesOnly) {
+      if (source.evidence && source.snippet) {
+        source.content = source.snippet;
+        source.verification = source.evidence.editionSha256 ? "indexed-pdf" : "excerpt";
+        operations.push({ type: "open", status: "completed", title: source.title, url: source.url, verification: source.verification, characters: source.content.length });
+      } else if (summariesOnly) {
         source.verification = source.snippet ? "snippet" : "failed";
         operations.push({ type: "snippet", status: source.snippet ? "completed" : "failed", title: source.title, url: source.url, characters: source.snippet.length });
       } else try {
@@ -179,7 +188,7 @@ async function executeWebResearch({ plan, config, search, read, operations, maxS
       if (sources.length >= maxSources) break;
     }
     const fullText = sources.filter((source) => source.content).length;
-    if (sources.length >= Math.min(3, maxSources) && fullText >= 1) break;
+    if (!config.indexedEvidence && sources.length >= Math.min(3, maxSources) && fullText >= 1) break;
   }
   for (const item of excluded.slice(0, 12)) operations.push({ type: "exclude", status: "excluded", ...item });
   return { sources: sources.slice(0, maxSources), warnings: warnings.slice(0, 12) };
@@ -203,6 +212,7 @@ export async function runPlannedCourseResearch({ topic, plan, config, llm, searc
     category: source.category,
     queries: [source.query],
     verification: source.verification,
+    ...source.evidence,
     kind: "web",
   }));
   let report = `已按用户确认的计划执行 ${operations.filter((item) => item.type === "search" && item.status === "completed").length} 次搜索，读取 ${operations.filter((item) => item.type === "open" && item.status === "completed").length} 个页面。`;
@@ -217,7 +227,7 @@ export async function runPlannedCourseResearch({ topic, plan, config, llm, searc
     kind: "independent-planned-web-research",
     status: "completed",
     searchExecuted: true,
-    sourceContentVerified: sources.some((source) => source.verification === "full-text"),
+    sourceContentVerified: sources.some((source) => ["full-text", "excerpt", "indexed-pdf"].includes(source.verification)),
     semanticSupportVerified: false,
     startedAt,
     finishedAt: now(),

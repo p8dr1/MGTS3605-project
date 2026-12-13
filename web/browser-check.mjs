@@ -13,6 +13,8 @@ const model="codex/web-test", title="边际贡献测试课";
 const course={title,description:"本量利分析",researchSummary:"摘要给出了边际贡献的定义。",units:[{title:"基础",sourceIds:["S999"],lessons:[{title:"定义",slides:[{title:"定义",bullets:["边际贡献等于销售收入减去变动成本。"],narration:"用边际贡献分析方案。"}],quiz:[]}]}]};
 let mf,browser,target,code=200,leak=false,unwanted=false,postCount=0,webCalls=0,preflight=0;
 const calls=[],errors=[];
+const externalRequests=[];
+let withTextbooks=false;
 const fake=createServer(async(req,res)=>{
   if(req.headers.origin!==target || req.headers.cookie || req.headers.referer){res.writeHead(403);res.end();return;}
   res.setHeader("Access-Control-Allow-Origin",target);
@@ -52,7 +54,15 @@ async function check() {
       }},
       outboundService:async req=>{
         const u=new URL(req.url);
-        if(req.headers.has("authorization") || req.url.includes(testKey)) {unwanted=true;return new Response(null,{status:403});}
+        externalRequests.push(req.url);
+        if(req.headers.has("authorization") || req.url.includes(testKey) || req.headers.has("cookie")) {unwanted=true;return new Response(null,{status:403});}
+        if(["kjs.mof.gov.cn","www.tup.tsinghua.edu.cn"].includes(u.hostname))
+          return new Response("changed edition",{headers:{"Content-Type":"application/pdf"}});
+        if(u.hostname==="czj.sh.gov.cn")return new Response(null,{status:503});
+        if(u.hostname==="openstax.org") {
+          const content=u.pathname.includes("3-1-")?"Contribution margin is the amount a sale contributes after variable cost per unit.":"The break-even point is the dollar amount that covers variable and fixed costs.";
+          return new Response(withTextbooks?content:"chapter unavailable",{headers:{"Content-Type":"text/html"}});
+        }
         if(u.hostname==="en.wikipedia.org" && u.pathname==="/w/api.php") {
           const topic=u.searchParams.get("gsrsearch");
           return Response.json({query:{pages:[{ns:0,title:"Inventory",extract:"Not the requested topic. ".repeat(12)},
@@ -61,7 +71,7 @@ async function check() {
         if(u.hostname!=="html.duckduckgo.com"){unwanted=true;return new Response(null,{status:403});}
         webCalls++;
         if(u.searchParams.get("q")!=="contribution margin")return new Response("");
-        return new Response('<a class="result__a" href="https://example.edu/test">边际贡献</a><a class="result__snippet">边际贡献是销售收入与变动成本的差额。适用于本量利分析。</a>',{headers:{"Content-Type":"text/html"}});
+        return new Response('<a class="result__a" href="https://example.edu/test">Contribution margin</a><a class="result__snippet">Contribution margin is revenue less variable costs.</a>',{headers:{"Content-Type":"text/html"}});
       }
     }));
     target=(await mf.ready).origin;
@@ -171,6 +181,26 @@ async function check() {
     console.log("Passed local plan, optional AI refinement, indexed fallback, one model round for report and course, citations and saving");
     await assert.rejects(page.evaluate(()=>request("/courses","POST",{title:"test",plan:{objective:"test",steps:[{goal:"test",query:"missing"}]}})),/未找到可用摘要/);
     assert.equal(postCount,3);
+    withTextbooks=true;
+    const from=externalRequests.length;
+    await page.fill("#homeTopic","管理会计入门：边际贡献和保本销量。只讲一课。私有例题固定成本 2400 元。");
+    await page.click("#homeCreateBtn");await page.waitForSelector("#confirmPlanBtn");
+    assert.deepEqual(await page.locator("[data-plan-query]").evaluateAll(nodes=>nodes.map(n=>n.value)),["边际贡献","保本销量"]);
+    assert.equal(await page.locator("[data-subject-hint]:visible").count(),2);
+    assert.equal(externalRequests.length,from);
+    const oldCount=await page.locator("#homeCourseGrid [data-open-course]").count();
+    await page.click("#confirmPlanBtn");
+    await page.waitForFunction(n=>document.querySelectorAll("#homeCourseGrid [data-open-course]").length>n,oldCount);
+    const auto=await page.evaluate(async()=>request("/courses/"+document.querySelector("#homeCourseGrid [data-open-course]").dataset.openCourse));
+    assert.equal(postCount,4);
+    assert.equal(auto.research.sources.length,2);
+    assert.equal(auto.research.toolUsage.tool_fetch,2);
+    assert.ok(auto.research.sources.every(s=>s.siteName==="OpenStax" && s.verification==="excerpt"));
+    assert.deepEqual(auto.research.queries,["边际贡献","保本销量"]);
+    assert.equal(externalRequests.slice(from).filter(u=>u.includes("kjs.mof.gov.cn")).length,1);
+    assert.ok(externalRequests.slice(from).every(u=>!decodeURIComponent(u).includes("私有例题")&&!u.includes("2400")));
+    assert.ok(!JSON.stringify(calls.at(-1)).includes("changed edition"));
+    console.log("Passed unedited Chinese plan, chapter extraction, PDF edition rejection, source deduplication and query privacy");
     await page.fill("#homeTopic","边际贡献的例子");
     await page.click("#homeCreateBtn");
     await page.waitForSelector("#confirmPlanBtn");

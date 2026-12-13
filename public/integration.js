@@ -524,6 +524,10 @@ function researchSources() {
 function researchSourceKind(source) {
   if (isCanvasLocalSource(source)) return "Canvas 本地固定版本";
   if (source?.kind === "pdf") return source?.imageOnly ? "课件图片证据" : "PDF 教材原文";
+  const kinds = { textbook:"教材", guideline:"官方指引", case:"行业案例", manual:"官方手册" };
+  if (Object.hasOwn(kinds, source.materialType))
+    return kinds[source.materialType] + (source.verification === "indexed-pdf" ? " · 已核对 PDF 版本" : " · 网页原文节选");
+  if (source.verification === "snippet") return "检索摘要";
   const text = [source.title, source.snippet, ...(source.queries || [])].join(" ");
   if (/syllabus|课程大纲|教学大纲|course outline|opencourseware/i.test(text))
     return "课程大纲";
@@ -539,6 +543,15 @@ function researchSourceHost(source) {
   } catch {
     return "";
   }
+}
+function sourcePageLinks(source) {
+  if (source.verification !== "indexed-pdf" || !Array.isArray(source.pageNumbers)) return "";
+  const url = safeExternalUrl(source.url);
+  if (!url || url === "#") return "";
+  return '<div class="flex flex-wrap gap-3 mt-2">' + source.pageNumbers
+    .filter(n => Number.isSafeInteger(n) && n > 0).slice(0, 8)
+    .map(n => '<a class="text-xs text-indigo-700 underline" target="_blank" rel="noopener noreferrer" href="' +
+      escapeHTML(url.split("#")[0]) + '#page=' + n + '">PDF 第 ' + n + ' 页 ↗</a>').join("") + '</div>';
 }
 function unitSourceLink(source) {
   const id = String(source.id || "来源");
@@ -712,9 +725,9 @@ function openResearchSources() {
         escapeHTML(title) +
         '</h4><p class="research-source-host">' +
         escapeHTML(site) +
-        '</p><p class="research-source-snippet">' +
+        '</p><p class="research-source-snippet whitespace-pre-wrap">' +
         escapeHTML(source.snippet || "该来源没有返回摘要，请打开原网页查看。") +
-        '</p></div><a class="research-source-link" href="' +
+        '</p>' + sourcePageLinks(source) + '</div><a class="research-source-link" href="' +
         escapeHTML(safeExternalUrl(source.url)) +
         '" target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开 ' +
         escapeHTML(id + "：" + title) +
@@ -726,9 +739,11 @@ function openResearchSources() {
     '<h3 class="font-bold mb-2">参考资料 <span class="text-sm text-slate-500">' +
       sources.length +
       ' 项</span></h3>' +
-      (activeCourse.research?.summaryOnly && activeCourse.research.report
+      ((activeCourse.research?.summaryOnly || activeCourse.research?.lookup) && activeCourse.research.report
         ? '<h4 class="text-sm font-semibold mt-3">调研摘要</h4><p class="research-source-intro whitespace-pre-wrap">' +
-          escapeHTML(activeCourse.research.report) + '</p><p class="text-xs text-slate-500 mb-3">以下为检索时返回的摘要。请打开原网页核对关键结论。</p>'
+          escapeHTML(activeCourse.research.report) + '</p><p class="text-xs text-slate-500 mb-3">' +
+          (sources.some(s => s.verification === "indexed-pdf") ? "PDF 片段来自预先核对的页码索引。本次已下载原件并比对版本。 " : "") +
+          '请打开原文核对关键结论。</p>'
         : '<p class="research-source-intro">S 编号为网络资料，点击可访问原网站；Canvas 本地资料仅通过本课程固定版本入口查看，可核对摘录和页码，历史不可用时不会替换为最新文件；M 编号为资料切片编号（不是页码），旧课程仍兼容 P 编号；可核对文件名、章节、独立页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p>') +
       '<div class="research-source-list">' +
       items +

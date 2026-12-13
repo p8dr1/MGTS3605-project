@@ -1,11 +1,25 @@
-const subscriptionSearchLabel="DuckDuckGo · 无结果时尝试维基百科";
+const subscriptionSearchLabel="教材与官方资料优先 · DuckDuckGo 和维基百科补充";
 // No model or search traffic until the learner explicitly picks an action.
 function quickResearchPlan(title) {
   const objective=title.trim().slice(0,500);
-  const first=objective.split(/[。！？；\n,，!?]|\.\s/)[0].trim();
+  const first=objective.split(/[。！？；\n!?]|\.\s/)[0].trim();
   const subject=(first.split(/[：:]\s*/).at(-1) || first)
-    .replace(/^(?:请)?(?:给我|帮我|带我|我想)?(?:学习|了解|讲解|介绍|学会|掌握|理解|解释)(?:一下)?/,"").trim();
-  const terms=(subject||first||objective).split(/、|以及|(?<=[\u4e00-\u9fff])(?:和|与)(?=[\u4e00-\u9fff]{2})/).map(s=>s.trim().slice(0,90)).filter(Boolean);
+    .replace(/^(?:请)?(?:给我|帮我|带我|我想)?(?:学习|了解|讲解|介绍|学会|掌握|理解|解释|讲清楚|讲清)(?:一下)?/,"").trim();
+  const pieces=(subject||first||objective).split(/[，,、]|以及|(?<=[\u4e00-\u9fff])(?:和|与)(?=[\u4e00-\u9fff]{2})/)
+    .map(s=>s.trim()).filter(Boolean);
+  const terms=[];
+  for (const part of pieces) {
+    const matches=subjectsFor(part);
+    if(matches.length) {
+      for (const id of matches) {
+        const hit=subjectTerms[id].filter(t=>part.toLowerCase().includes(t)).sort((a,b)=>b.length-a.length)[0];
+        terms.push(hit||subjectTerms[id][0]);
+      }
+    } else if(!terms.length || (!/[,，]/.test(first) && part.length<30 && !/\d+\s*(元|件|页|讲|单元|道)/.test(part))) {
+      terms.push(part.slice(0,90));
+    }
+  }
+  if(!terms.length)terms.push(objective.slice(0,90));
   const steps=[...new Set(terms)].slice(0,3).map((query,i)=>({
     id:"q"+(i+1),goal:"核对「"+query+"」的定义和适用条件",query,category:"direct"
   }));
@@ -14,6 +28,26 @@ function quickResearchPlan(title) {
 
 function addSubscriptionActions(title) {
   const group=el("confirmPlanBtn").parentElement;
+  const root=el("researchPlanSteps");
+  const updateHints=()=>{
+    for(const field of root.querySelectorAll("[data-plan-query]")) {
+      let hint=field.nextElementSibling;
+      if(!hint?.hasAttribute("data-subject-hint")){
+        hint=document.createElement("p");
+        hint.className="text-xs text-indigo-700 mb-2";
+        hint.setAttribute("data-subject-hint","");
+        field.after(hint);
+      }
+      const terms=termHints(field.value);
+      hint.hidden=!terms.length;
+      hint.textContent=terms.length?"自动匹配教材 · "+terms.join(" / "):"";
+    }
+  };
+  root.addEventListener("input",updateHints);
+  el("addPlanStepBtn").addEventListener("click",updateHints);
+  el("workModal").querySelector(".research-source-intro").textContent="确认后检索勾选的主题，优先匹配中英文教材和官方资料。公开搜索仅使用检索词和下方匹配的同义词。请先移除私人信息。";
+  root.querySelectorAll("label").forEach(label=>{if(label.textContent.startsWith("检索式"))label.textContent="检索词";});
+  updateHints();
   const action=(id,label,fn)=>{
     const button=document.createElement("button");
     button.type="button";button.id=id;
@@ -46,5 +80,5 @@ function addSubscriptionActions(title) {
   });
   group.insertBefore(refine,el("confirmPlanBtn"));
   group.append(action("modelOnlyBtn","仅用订阅模型生成",createCourseWithConfirmedPlan));
-  group.nextElementSibling.textContent="AI 细化会用一次订阅请求按学习目标重拟检索方向。联网调研仅使用检索摘要，查无资料会停止。仅用订阅模型生成会跳过检索，不附来源。";
+  group.nextElementSibling.textContent="默认计划无需调用模型。AI 细化会额外用一次订阅请求。查无可用资料时会停止。仅用订阅模型生成会跳过检索，不附来源。";
 }
