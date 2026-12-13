@@ -39,7 +39,16 @@ runtime\node.exe portable-launcher.mjs
 
 ## 配置
 
-### 页面配置（保存后重启生效）
+### 使用 Magpie 订阅（立即生效）
+
+1. 在运行学习助手的电脑上启动 [Magpie](https://usemagpie.ai/docs/subscriptions)，在 Magpie 内登录订阅并启用模型。学习助手不会安装 Magpie 或读取订阅登录凭据。
+2. 点击右上角模型状态 → **Magpie 订阅** → **检测模型**。首次使用从 Magpie 的 `settings.json` 获取端口提示。Windows 默认路径为 `%USERPROFILE%\.config\magpie\settings.json`，设置了 `XDG_CONFIG_HOME` 时优先使用该目录。读取失败时预填 `3425`，可手动修改。已启用的端口随模型保留，换端口后需重新检测并启用。当前仅列出网关提供的 `codex/`、`claude/`、`copilot/`、`gemini/`、`antigravity/` 订阅模型。检测和启用仅读取网关信息与模型清单。
+3. 选择模型后可点 **测试一次**，发送一条固定的短消息，会消耗少量模型额度。点击 **启用订阅** 后，新的课程调研、内容生成、问答和 Canvas 模型辅导会通过该模型处理。课程内容和提问会经 Magpie 转发给对应服务商。学习助手仅在本机数据库记录端口和模型，重启后仍有效。
+4. 使用 **切回 API** 恢复原 API 配置。未配置 API 密钥时可选 **返回示范模式**。Magpie 不可用时，学习助手不会自动改用原来的付费模型。请在 Magpie 中检查路由和用量，实际额度取决于订阅和网关配置。
+
+[本机网关接口](https://usemagpie.ai/docs/integrate)仅连接 `127.0.0.1`，用量标识为 `sjtuknow`。联网搜索、百炼文件解析和视觉服务独立配置，可能另行收费。订阅模式不会复用原模型密钥进行搜索，单独指定 DeepSeek 搜索但未提供独立搜索密钥时使用 DuckDuckGo。
+
+### API 与其他服务配置（保存后重启生效）
 
 点击页面右上角的模型状态按钮，在“模型与服务配置 → 模型供应商”中新增、编辑、删除配置，并选择下次启动使用项。每项独立保存名称、协议、API 根地址、密钥、默认模型及高级角色模型；角色留空继承本项默认模型。旧版单套配置会作为“现有配置”保留，首次保存时转换成本地多供应商格式。新增项不会继承其他供应商密钥；修改有密钥的地址时必须重新填写密钥或明确清除，避免误发凭据。
 
@@ -104,7 +113,7 @@ BAILIAN_ENDPOINT=bailian.cn-beijing.aliyuncs.com
 BAILIAN_PDF_MAX_BYTES=100000000
 ```
 
-只有百炼三项凭据和 `LLM_API_KEY` 均配置后，前端才启用 PDF 上传与重建。当前流程直接调用百炼 `Retrieve`，**不需要额外配置 DashScope API Key、agent_id 或已发布知识检索应用**。
+启用 PDF 上传与重建需要配置百炼三项凭据，并启用 Magpie 订阅或配置 API 模型。当前流程直接调用百炼 `Retrieve`，**不需要额外配置 DashScope API Key、agent_id 或已发布知识检索应用**。
 
 权限与地域：
 

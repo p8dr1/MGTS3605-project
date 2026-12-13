@@ -11,7 +11,7 @@ import {coach, tutor, normalizeContext} from "./tutor.mjs";
 
 const assets = path.dirname(fileURLToPath(import.meta.url));
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-export function canvasRoutes({data, llm, configured, modelProfile, body, send, saveCanvasCourse, binding, updateTracker, getCourse}) {
+export function canvasRoutes({data, llm, configured, modelProfile, subscription = () => false, body, send, saveCanvasCourse, binding, updateTracker, getCourse}) {
   const base = path.resolve(data,"canvas");
   const importing = new Map();
   const checking = new Map();
@@ -46,16 +46,16 @@ export function canvasRoutes({data, llm, configured, modelProfile, body, send, s
   function directory(course) {
     const {id,name,code,files} = course.canvas;
     const learning = course.canvasLearningSnapshot || { units: course.units, unavailable: course.canvasLearning?.unavailable || [] };
-    return {structureVersion:course.structureVersion, updates:updateTracker.get(course.id,remoteFiles(files)), modelAvailable:modelAvailable(), modelLabel, canvas:{id,name,code,files:files.map(({id,name,origin,role}) => ({id,name,origin,role}))}, units: learning.units.map(u => ({
+    return {structureVersion:course.structureVersion, updates:updateTracker.get(course.id,remoteFiles(files)), modelAvailable:modelAvailable(), modelLabel:modelLabel(), canvas:{id,name,code,files:files.map(({id,name,origin,role}) => ({id,name,origin,role}))}, units: learning.units.map(u => ({
       id:u.id, lessonId:u.lessons[0]?.id, title:u.title, boards:u.lessons[0]?.slides?.length || 0, sourceFileId:u.sourceFileId,
       snapshotUrl:`?canvasSnapshot=1&lesson=${encodeURIComponent(u.lessons[0]?.id || u.id)}`,
       started:Boolean(course.study?.[u.id]), clipped:u.clipped
     })), unavailable:learning.unavailable || []};
   }
   const localModel = process.env.CANVAS_LOCAL_MODEL;
-  const modelLabel = localModel ? "本机 "+localModel : "项目配置的模型";
+  const modelLabel = () => subscription() ? "Magpie 订阅" : localModel ? "本机 "+localModel : "项目配置的模型";
   const modelAvailable = () => Boolean(localModel || configured());
-  const canvasModelEnabled = () => !localModel && configured() && process.env.CANVAS_LLM_ENHANCE !== "0";
+  const canvasModelEnabled = () => (subscription() || !localModel) && configured() && process.env.CANVAS_LLM_ENHANCE !== "0";
 
   function modelText(value, fallback, limit = 600) {
     return typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : fallback;
@@ -180,7 +180,8 @@ export function canvasRoutes({data, llm, configured, modelProfile, body, send, s
     return {...generated, units, modelGeneration:{provider:"configured-model", enhanced:units.length - fallback, fallback}};
   }
 
-  const teach = localModel ? async (messages, structured=true) => {
+  const teach = async (messages, structured=true) => {
+    if (subscription() || !localModel) return llm(messages, structured);
     const res = await fetch("http://127.0.0.1:11434/api/chat", {
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({model:localModel,messages,stream:false,
@@ -190,7 +191,7 @@ export function canvasRoutes({data, llm, configured, modelProfile, body, send, s
     if(!res.ok) throw new Error("本机模型不可用，请检查 Ollama 中是否已安装 "+localModel+"。");
     const out=await res.json();
     return structured ? JSON.parse(out.message.content) : out.message.content;
-  } : llm;
+  };
   const bridge = async (operation,payload,slot=null) => {
     const interpreter = await canvasPython();
     return new Promise((resolve,reject)=>{
@@ -486,7 +487,7 @@ export function canvasRoutes({data, llm, configured, modelProfile, body, send, s
           saved.push({contextId:key,name:c.assignment.name,courseId:c.courseId, count:c.materials.length,created:(await fs.stat(path.join(base,file))).mtimeMs});
         }
         saved.sort((a,b)=>b.created-a.created);
-        return send(res,200,{saved,modelAvailable:modelAvailable(),modelLabel});
+        return send(res,200,{saved,modelAvailable:modelAvailable(),modelLabel:modelLabel()});
       }
       if(action==="course-files"){
         const files=await readCanvas("course-files",{courseId:id});

@@ -203,6 +203,10 @@ test("Settings UI renders all service groups without returning credentials and s
   await context.providerOperation({ action: 'select', id: 'two' });
   assert.equal(JSON.parse(calls[callsBeforeProvider].opts.body).provider.id, 'two');
   const rendered = elements.settingsForm.innerHTML;
+  assert.match(rendered, /Magpie 订阅/); assert.match(rendered, /检测模型/); assert.match(rendered, /启用订阅/);
+  assert.match(context.magpiePanel({ port: 3425, model: "codex/test" }), /切回 API/);
+  assert.match(context.magpiePanel(null, 13425), /value="13425"/);
+  assert.match(context.magpiePanel({ port: 3425, model: "codex/test" }, 13425), /value="3425"/);
   assert.match(rendered, /模型供应商/); assert.match(rendered, /搜索服务配置/); assert.match(rendered, /百炼 PDF 配置/);
   assert.equal((rendered.match(/type="password"/g) || []).length, 5);
   assert.doesNotMatch(rendered, /type="password"[^>]*value=/);
