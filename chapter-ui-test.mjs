@@ -355,3 +355,79 @@ test('all cards are retained for history while homepage shows only latest versio
   const html = h.document.getElementById('workModal').innerHTML;
   assert.match(html, /旧课程/); assert.match(html, /新课程/); assert.match(html, /data-history-course="v1"/);
 });
+
+
+test('legacy materials cancel migration, upload multiple PDFs and append jointly without changing the current lesson', async () => {
+  const h = harness();
+  h.run(`delete activeCourse.structureVersion; persistStudy=()=>Promise.resolve()`);
+  h.context.confirm = () => false;
+  const docs = [
+    { id: 'd1', name: '一.pdf', status: 'ready', canRebuild: true },
+    { id: 'd2', name: '二.pdf', status: 'ready', canRebuild: true },
+  ];
+  let completed = false;
+  h.reply((path, method, data) => {
+    if (path === '/courses/A/pdf-documents') return docs;
+    if (path === '/courses/A/pdf-jobs') return completed
+      ? [{ id: 'j-append', kind: 'append', status: 'completed', progress: 100, resultCourse: 'A', result: { lessonIds: ['l3'] } }]
+      : [];
+    if (path === '/courses/A/pdf-append') return { id: 'j-append', kind: 'append', status: 'queued', documentIds: data.documentIds };
+    if (path === '/courses/A') {
+      const updated = fixture(); delete updated.structureVersion;
+      updated.units.push({ id: 'u3', title: '联合补充章', lessons: [{ id: 'l3', title: '新知识点', slides: [], quiz: [] }] });
+      return updated;
+    }
+    if (path === '/courses?view=cards') return [];
+    throw Error(path + method);
+  });
+  await h.run('openMaterials()');
+  assert.equal(h.requests.some(request => request.path.includes('chapter-mode')), false);
+  const modalHtml = h.document.getElementById('workModal').innerHTML;
+  assert.match(modalHtml, /id="pdfFile"[^>]*multiple/);
+  assert.match(modalHtml, /不会合并旧目录或改写已有知识点/);
+
+  const first = h.node(), second = h.node();
+  first.dataset.pdfAppendDocument = 'd1'; second.dataset.pdfAppendDocument = 'd2';
+  h.selectors.set('pdfDocumentList:[data-pdf-append-document]', [first, second]);
+  h.selectors.set('pdfDocumentList:[data-pdf-append-document]:checked', [first, second]);
+  h.selectors.set('[data-pdf-append-document]:checked', [first, second]);
+  first.checked = true; second.checked = true;
+  h.run('renderPdfWorkflow(' + JSON.stringify(docs) + ',[])');
+  first.listeners.change(); second.listeners.change();
+  first.checked = false; second.checked = false;
+  h.run('renderPdfWorkflow(' + JSON.stringify(docs) + ',[])');
+  assert.deepEqual([...h.run('pdfAppendSelections.get(\'A\')')], ['d1', 'd2']);
+  first.checked = true; second.checked = true;
+
+  const files = [{ name: '坏文件.pdf', size: 3 }, { name: '第二份.pdf', size: 3 }];
+  h.document.getElementById('pdfFile').files = files;
+  h.document.getElementById('pdfConsent').checked = true;
+  h.context.fetch = async (url, options) => {
+    h.uploads.push({ url, options });
+    if (h.uploads.length === 1) return { ok: false, async json() { return { error: '第一份上传失败' }; } };
+    return { ok: true, async json() { return {}; } };
+  };
+  h.context.uploadButton = h.node('pdfUploadBtn');
+  await h.run('uploadPdfTextbook(uploadButton)');
+  assert.equal(h.uploads.length, 2);
+  assert.equal(h.uploads[0].options.body, files[0]);
+  assert.equal(h.uploads[1].options.body, files[1]);
+  assert.equal(h.uploads[0].options.headers['X-Unit-Id'], undefined);
+  assert.match(h.toasts.at(-1), /1\/2 份新接收/);
+
+  h.document.getElementById('pdfChapterTitle').value = '联合补充章';
+  h.context.appendButton = h.node('pdfAppendBtn');
+  await h.run('startPdfAppend(appendButton)');
+  const post = h.requests.find(request => request.path === '/courses/A/pdf-append');
+  assert.equal(post.method, 'POST');
+  assert.deepEqual([...post.data.documentIds], ['d1', 'd2']);
+  assert.equal(post.data.title, '联合补充章'); assert.ok(post.data.requestKey);
+  assert.equal(h.requests.some(request => request.path.includes('chapter-mode')), false);
+
+  completed = true;
+  await h.run('pollPdfWorkflow()');
+  assert.equal(h.run('activeCourse.units.length'), 3);
+  assert.equal(h.run('activeCourse.structureVersion'), undefined);
+  assert.equal(h.run('appState.activeUnitId'), 'l1');
+  assert.match(h.toasts.at(-1), /追加到原课程；已有内容未修改/);
+});

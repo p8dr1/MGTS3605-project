@@ -47,8 +47,8 @@ test("Multi-document practice carries the lesson chapter and preserves all selec
   const course = { id: "multi", structureVersion: 2, title: "课程", units: [{ id: "chapter", title: "第二章", lessons: [{ id: "lesson", title: "知识点", slides: [] }] }] };
   let args, saved;
   const result = await generatePractice({ course, lessonId: "lesson", documentIds: ["doc-a", "doc-b"],
-    retrieve: async (...value) => { args = value; return { name: "w2.pdf、补充.pdf", sources: [source, { ...source, id: "P2", documentId: "doc-b" }] }; },
-    llm: async () => ({ questions: questions() }), get: () => structuredClone(course), save: (value) => { saved = value; }, event() {},
+    retrieve: async (...value) => { args = value; return { name: "w2.pdf、补充.pdf", sources: [{ ...source, id: "P1", documentId: "doc-a" }, { ...source, id: "P2", documentId: "doc-b" }] }; },
+    llm: async () => ({ questions: questions().map((question, index) => ({ ...question, sourceIds: [index % 2 ? "P2" : "P1"] })) }), get: () => structuredClone(course), save: (value) => { saved = value; }, event() {},
   });
   assert.deepEqual(args[1], ["doc-a", "doc-b"]);
   assert.equal(args[3], "chapter");
@@ -65,7 +65,7 @@ test("Background generation preserves concurrent study and notes, but rejects ch
       const llm = () => { started(); return new Promise((resolve) => { release = resolve; }); };
       const deps = { llm, get: () => structuredClone(latest), save: (value) => { latest = value; saved = true; }, event() {} };
       const work = kind === "practice"
-        ? generatePractice({ ...deps, course, lessonId: "lesson", documentId: "doc", retrieve: async () => ({ name: "课件", sources: [source] }) })
+        ? generatePractice({ ...deps, course, lessonId: "lesson", documentId: "doc", retrieve: async () => ({ name: "课件", sources: [{ ...source, documentId: "doc" }] }) })
         : reaAction({ ...deps, action: "deepen", c: course, b: { lesson: "lesson" } });
       await ready;
       latest.notes = { lesson: "等待期间的新笔记" };
@@ -103,7 +103,8 @@ test("Selected PDF practice generation, attempts and self-assessment persist wit
       const payload = JSON.parse(text);
       calls.push({ kind: "model", payload });
       assert.match(payload.messages[1].content, /当前|本讲|纳什|均衡/);
-      const value = responseMode === "invalid" ? { questions: [] } : { questions: questions() };
+      const firstSourceId = JSON.parse(payload.messages[1].content).sources[0]?.id || "M1";
+      const value = responseMode === "invalid" ? { questions: [] } : { questions: questions().map((question) => ({ ...question, sourceIds: [firstSourceId] })) };
       return json(res, { choices: [{ message: { content: JSON.stringify(value) } }] });
     }
     res.writeHead(404); res.end();
@@ -141,7 +142,7 @@ test("Selected PDF practice generation, attempts and self-assessment persist wit
     assert.equal(p.questions.length, 10);
     assert.equal(p.documentId, "doc-ready");
     assert.equal(p.sources[0].pageNumber, 2);
-    assert.equal(calls.filter((x) => x.kind === "retrieve").length, 2);
+    assert.equal(calls.filter((x) => x.kind === "retrieve").length, 3, "每份 PDF 两次文字检索＋一次独立视觉检索");
     const answers = [...Array(8).fill(0), "我的解答一", "我的解答二"];
     const attemptRoute = `/courses/${c.id}/attempt`;
     assert.equal((await request(attemptRoute, "POST", { lesson: l.id, stage: "practice", practiceId: "stale", answers })).status, 409);
@@ -184,20 +185,54 @@ test("Selected PDF practice generation, attempts and self-assessment persist wit
 
 test("Practice UI renders ten complete questions, escaped sources and self-assessment without premature answers", async () => {
   const script = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
-  const practice = { id: "practice", documentName: "<课件>", sources: [{ ...source, text: "<script>not code</script>" }], questions: questions().map((q, i) => ({ ...q, id: `q${i + 1}`, question: `<题${i}>` })) };
+  const practice = { id: "practice", documentName: "<课件>", sources: [{ ...source, text: "<script>not code</script>", visualContext: "邻近上下文 <b>不是 HTML</b>", imageUrls: ["https://images.example.test/figure.png?signature=local-only", "https://user:password@images.example.test/private.png"] }], questions: questions().map((q, i) => ({ ...q, id: `q${i + 1}`, question: `<题${i}>` })) };
   const nodes = { quizBody: { innerHTML: "" }, practiceResult: { innerHTML: "" } };
-  const context = vm.createContext({ activeCourse: { attempts: [] }, quizAnswers: [], currentLesson: () => ({ id: "l" }), el: (id) => nodes[id], escapeHTML: (v) => String(v).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"), button: (label) => `<button>${label}</button>`, renderMathInContainer() {} });
+  const context = vm.createContext({ activeCourse: { attempts: [] }, quizAnswers: [], currentLesson: () => ({ id: "l" }), el: (id) => nodes[id], escapeHTML: (v) => String(v).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"), safeExternalUrl: (value) => { try { const url = new URL(value); return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.toString() : ""; } catch { return ""; } }, button: (label) => `<button>${label}</button>`, renderMathInContainer() {} });
   vm.runInContext(script.slice(script.indexOf("function isCanvasLocalSource("), script.indexOf("function researchSources(")), context);
   vm.runInContext(script.slice(script.indexOf("function practiceSourcesHtml("), script.indexOf("async function submitLessonPractice(")), context);
   context.renderLessonPractice(practice, "");
   assert.equal((nodes.quizBody.innerHTML.match(/<article/g) || []).length, 10);
   assert.equal((nodes.quizBody.innerHTML.match(/<textarea/g) || []).length, 2);
   assert.match(nodes.quizBody.innerHTML, /&lt;script&gt;/);
-  assert.doesNotMatch(nodes.quizBody.innerHTML, /<script>|正确答案：|参考答案：/);
+  assert.match(nodes.quizBody.innerHTML, /百炼 metadata.image_url 绑定图片/);
+  assert.match(nodes.quizBody.innerHTML, /对应文字片段/);
+  assert.match(nodes.quizBody.innerHTML, /同页／邻近文字上下文/);
+  assert.equal((nodes.quizBody.innerHTML.match(/<img /g) || []).length, 10, "每道题只显示同一个无凭据 HTTPS 图片地址");
+  assert.doesNotMatch(nodes.quizBody.innerHTML, /<script>|正确答案：|参考答案：|user:password/);
   const results = practice.questions.map((q, i) => ({ ...q, correct: i < 8 ? true : undefined, selected: "test", selfAssessment: null }));
   context.renderLessonPracticeResult({ choiceCorrect: 8, results, completed: false }, practice);
   assert.match(nodes.practiceResult.innerHTML, /选择题答对 8\/8/);
   assert.match(nodes.practiceResult.innerHTML, /参考答案/);
   assert.match(nodes.practiceResult.innerHTML, /未自动评分/);
   assert.equal((nodes.practiceResult.innerHTML.match(/data-practice-assessment=/g) || []).length, 4);
+});
+
+
+test("Practice removes legacy and new slice IDs from every user-facing question field", () => {
+  const value = { questions: questions() };
+  value.questions[0].question = "根据P1中Figure 13，哪项判断正确？";
+  value.questions[0].options = ["P1中的定义", "收益总和最大", "人人合作", "收益相等"];
+  value.questions[0].explanation = "依据P1，固定其他人的策略后比较偏离收益。";
+  const result = validatePractice(value, [source]);
+  assert.equal(result[0].question, "Figure 13，哪项判断正确？");
+  assert.equal(result[0].options[0], "定义");
+  for (const question of result) {
+    for (const field of [question.question, question.explanation, question.referenceAnswer, ...(question.options || []), ...(question.rubric || [])]) {
+      if (field) assert.doesNotMatch(field, /P1/);
+    }
+  }
+  assert.deepEqual(result[0].sourceIds, ["P1"], "旧切片引用保留在 sourceIds，不能破坏证据关联");
+});
+
+test("Practice rejects generation that leaves any selected document uncited", async () => {
+  const course = { id: "coverage", structureVersion: 2, title: "课程", units: [{ id: "unit", title: "单元", lessons: [{ id: "lesson", title: "讲次", slides: [], practice: { id: "old" } }] }] };
+  let saved = false;
+  await assert.rejects(generatePractice({
+    course, lessonId: "lesson", documentIds: ["doc-a", "doc-b"],
+    retrieve: async () => ({ name: "a.pdf、b.pdf", sources: [{ ...source, id: "M1", documentId: "doc-a" }, { ...source, id: "M2", documentId: "doc-b" }] }),
+    llm: async () => ({ questions: questions().map((question) => ({ ...question, sourceIds: ["M1"] })) }),
+    get: () => structuredClone(course), save: () => { saved = true; }, event() {},
+  }), /全部所选资料/);
+  assert.equal(saved, false);
+  assert.equal(course.units[0].lessons[0].practice.id, "old");
 });

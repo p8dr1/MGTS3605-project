@@ -3,6 +3,8 @@ import net from "node:net";
 
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (compatible; HyperKnowCourseResearch/1.0; +local-course-builder)";
+const IMAGE_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 function integer(value, fallback, min, max) {
   const parsed = Number(value);
@@ -69,6 +71,14 @@ export function searchConfigFromEnv(env = process.env) {
     fetchPages: env.SEARCH_FETCH_PAGES !== "false",
     allowPrivateUrls: env.SEARCH_ALLOW_PRIVATE_URLS === "true",
     excerptChars: integer(env.SEARCH_EXCERPT_CHARS, 6000, 500, 12000),
+    webImages: env.WEB_SEARCH_IMAGES !== "false",
+    webImageMaxBytes: integer(env.WEB_IMAGE_MAX_BYTES, 8_000_000, 100_000, 15_000_000),
+    webImageCandidates: integer(env.WEB_IMAGE_CANDIDATES_PER_SOURCE, 6, 1, 10),
+    webImageQualityCheck: env.WEB_IMAGE_QUALITY_CHECK !== "false",
+    webImageMinWidth: integer(env.WEB_IMAGE_MIN_WIDTH, 640, 240, 2000),
+    webImageMinHeight: integer(env.WEB_IMAGE_MIN_HEIGHT, 360, 160, 2000),
+    webImageMinPixels: integer(env.WEB_IMAGE_MIN_PIXELS, 360000, 60000, 4000000),
+    webImageMinLongEdge: integer(env.WEB_IMAGE_MIN_LONG_EDGE, 900, 400, 3000),
   };
 }
 
@@ -147,9 +157,10 @@ export function htmlToText(html) {
 }
 
 function attribute(attributes, name) {
-  return attributes.match(
-    new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, "i"),
-  )?.[1];
+  const match = attributes.match(
+    new RegExp(`\\b${name}\\s*=\\s*(?:["']([^"']+)["']|([^\\s>]+))`, "i"),
+  );
+  return match?.[1] || match?.[2];
 }
 
 function duckDuckGoUrl(raw) {
@@ -204,6 +215,14 @@ async function readLimited(response, maxBytes) {
 async function responseError(response, service = "搜索服务") {
   await response.body?.cancel();
   throw new Error(`${service}返回 HTTP ${response.status}`);
+}
+
+async function directSourceError(response, kind = "网页源站") {
+  await response.body?.cancel();
+  const label = [401, 403].includes(response.status)
+    ? `${kind}拒绝访问（HTTP ${response.status}），已跳过而不绕过访问控制`
+    : `${kind}返回 HTTP ${response.status}`;
+  throw new Error(label);
 }
 
 async function searchTavily(query, config) {
@@ -370,7 +389,8 @@ function selectSources(results, limit) {
 }
 
 function privateIp(address) {
-  const ip = address.toLowerCase().split("%")[0];
+  let ip = address.toLowerCase().split("%")[0];
+  if (ip.startsWith("::ffff:") && ip.includes(".")) ip = ip.slice(7);
   if (ip.includes(":"))
     return (
       ip === "::" ||
@@ -404,6 +424,7 @@ function privateIp(address) {
 async function publicUrl(value, allowPrivate) {
   const url = new URL(value);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("不允许的 URL 协议");
+  if (url.username || url.password) throw new Error("不允许读取携带凭据的 URL");
   if (allowPrivate) return url;
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   if (["localhost", "localhost.localdomain"].includes(hostname.toLowerCase()))
@@ -411,17 +432,29 @@ async function publicUrl(value, allowPrivate) {
   const addresses = net.isIP(hostname)
     ? [{ address: hostname }]
     : await dns.lookup(hostname, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some((item) => privateIp(item.address)))
-    throw new Error("不允许读取内网地址");
+  const blocked = addresses.filter((item) => privateIp(item.address));
+  if (!addresses.length || blocked.length) {
+    const resolved = addresses.map((item) => item.address).slice(0, 4).join(", ") || "无 DNS 结果";
+    throw new Error(`不允许读取内网地址：${hostname} 解析为 ${resolved}；请检查代理 Fake-IP、VPN、hosts 或 DNS，不要关闭 SSRF 防护`);
+  }
   return url;
 }
 
-async function fetchPublicDocument(url, config) {
+async function fetchPublicDocument(url, config, accept = "text/html,application/pdf", options = {}) {
   let current = url;
+  const isImage = options.kind === "image";
   for (let redirects = 0; redirects < 4; redirects++) {
     current = await publicUrl(current, config.allowPrivateUrls);
+    const headers = {
+      "User-Agent": isImage ? IMAGE_USER_AGENT : DEFAULT_USER_AGENT,
+      Accept: accept,
+      "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.7",
+    };
+    // A normal referring-page header prevents false hotlink rejections. No credential,
+    // proxy, paywall or access-control bypass is attempted.
+    if (isImage && options.referer) headers.Referer = options.referer;
     const response = await fetch(current, {
-      headers: { "User-Agent": DEFAULT_USER_AGENT, Accept: "text/html,application/pdf" },
+      headers,
       redirect: "manual",
       signal: AbortSignal.timeout(config.timeoutMs),
     });
@@ -432,7 +465,7 @@ async function fetchPublicDocument(url, config) {
       current = new URL(location, current).toString();
       continue;
     }
-    if (!response.ok) return responseError(response);
+    if (!response.ok) return directSourceError(response, isImage ? "图片源站" : "网页源站");
     return response;
   }
   throw new Error("网页重定向次数过多");
@@ -504,6 +537,159 @@ export async function readSource(source, config) {
     ? await pdfToText(buffer)
     : htmlToText(buffer.toString("utf8"));
   return text.slice(0, config.excerptChars);
+}
+
+function imageCandidateUrl(raw, pageUrl) {
+  try {
+    const value = decodeEntities(String(raw || "")).trim();
+    if (!value || /^(?:data|blob|javascript):/i.test(value)) return "";
+    const url = new URL(value, pageUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+function usableImageUrl(value) {
+  return !/\.(?:svg|ico)(?:$|\?)/i.test(value) &&
+    !/(?:^|[\/_-])(?:logo|icon|sprite|avatar|qrcode|qr-code|tracking|pixel|spinner)(?:[\/_.-]|$)/i.test(value);
+}
+
+function imageCandidate(pageUrl, pageTitle, rawUrl, alt = "", caption = "", kind = "html") {
+  const url = imageCandidateUrl(rawUrl, pageUrl);
+  if (!url || !usableImageUrl(url)) return null;
+  const cleanAlt = cleanText(alt).slice(0, 400);
+  const cleanCaption = cleanText(caption).slice(0, 600);
+  const descriptive = `${cleanAlt} ${cleanCaption}`;
+  if (/(?:logo|图标|二维码|头像|广告|tracking pixel|spacer)/i.test(descriptive)) return null;
+  return {
+    url,
+    pageUrl,
+    pageTitle: cleanText(pageTitle).slice(0, 300),
+    alt: cleanAlt,
+    caption: cleanCaption,
+    kind,
+    score: (cleanCaption ? 3 : 0) + (cleanAlt ? 2 : 0) +
+      (kind === "og:image" ? 1 : 0) + (kind === "original" ? 5 : 0),
+  };
+}
+
+function highestResolutionSrcset(value) {
+  const entries = String(value || "").split(",").map((item) => {
+    const parts = item.trim().split(/\s+/);
+    const descriptor = parts[1] || "1x";
+    const size = Number.parseFloat(descriptor) || 1;
+    const weight = /w$/i.test(descriptor) ? size : size * 1000;
+    return { url: parts[0], weight };
+  }).filter((item) => item.url);
+  return entries.sort((a, b) => b.weight - a.weight)[0]?.url || "";
+}
+
+function mergeImageCandidates(target, candidate) {
+  if (!candidate || target.some((item) => item.url === candidate.url)) return;
+  target.push(candidate);
+}
+
+export function extractWebImageCandidates(html, pageUrl, limit = 8) {
+  const input = String(html || "");
+  const title = htmlToText(input.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "");
+  const candidates = [];
+  for (const match of input.matchAll(/<meta\b([^>]+)>/gi)) {
+    const attributes = match[1];
+    const property = attribute(attributes, "property") || attribute(attributes, "name") || "";
+    if (!/^(?:og:image(?::url)?|twitter:image)$/i.test(property)) continue;
+    mergeImageCandidates(candidates, imageCandidate(pageUrl, title, attribute(attributes, "content"), title, title, "og:image"));
+  }
+  const figureCaptions = new Map();
+  for (const figure of input.matchAll(/<figure\b[^>]*>([\s\S]*?)<\/figure>/gi)) {
+    const image = figure[1].match(/<img\b[^>]+>/i);
+    const caption = figure[1].match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1] || "";
+    if (image && caption) figureCaptions.set(figure.index + figure[0].indexOf(image[0]), htmlToText(caption));
+  }
+  for (const match of input.matchAll(/<a\b([^>]*)>(?:(?!<\/a>)[\s\S])*?<img\b([^>]*)>[\s\S]*?<\/a>/gi)) {
+    const link = attribute(match[1], "href");
+    if (!/\.(?:png|jpe?g|webp|bmp|gif)(?:$|[?#])/i.test(link || "")) continue;
+    mergeImageCandidates(candidates, imageCandidate(
+      pageUrl, title, link,
+      attribute(match[2], "alt") || attribute(match[2], "title"), "", "original",
+    ));
+  }
+  for (const match of input.matchAll(/<img\b([^>]+)>/gi)) {
+    const attributes = match[1];
+    const srcset = attribute(attributes, "srcset") || attribute(attributes, "data-srcset") || "";
+    const srcsetUrl = highestResolutionSrcset(srcset);
+    const rawUrl = attribute(attributes, "data-original") || attribute(attributes, "data-full") ||
+      attribute(attributes, "data-large") || attribute(attributes, "data-highres") ||
+      attribute(attributes, "data-zoom-image") || srcsetUrl || attribute(attributes, "data-src") ||
+      attribute(attributes, "src");
+    mergeImageCandidates(candidates, imageCandidate(
+      pageUrl,
+      title,
+      rawUrl,
+      attribute(attributes, "alt") || attribute(attributes, "title"),
+      figureCaptions.get(match.index) || "",
+      srcsetUrl || attribute(attributes, "data-original") ? "original" : "html",
+    ));
+  }
+  return candidates.sort((a, b) => b.score - a.score).slice(0, Math.max(1, limit));
+}
+
+export function extractMarkdownImageCandidates(markdown, pageUrl, pageTitle = "", limit = 8) {
+  const candidates = [];
+  for (const match of String(markdown || "").matchAll(/!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))(?:\s+["']([^"']*)["'])?\)/g)) {
+    mergeImageCandidates(candidates, imageCandidate(pageUrl, pageTitle, match[2] || match[3], match[1], match[4], "markdown"));
+  }
+  return candidates.sort((a, b) => b.score - a.score).slice(0, Math.max(1, limit));
+}
+
+export async function readWebImageCandidates(source, config) {
+  if (config.webImages === false || !source?.url) return [];
+  const candidates = extractMarkdownImageCandidates(
+    source.content || source.text || "",
+    source.url,
+    source.title || "",
+    config.webImageCandidates || 4,
+  );
+  try {
+    const response = await fetchPublicDocument(source.url, config);
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (/^image\//.test(contentType)) {
+      mergeImageCandidates(candidates, imageCandidate(source.url, source.title, response.url || source.url, source.title, source.title, "direct-image"));
+    } else if (!contentType || contentType.includes("text/html") || contentType.includes("application/xhtml")) {
+      const html = (await readLimited(response, 2_000_000)).toString("utf8");
+      for (const candidate of extractWebImageCandidates(html, response.url || source.url, config.webImageCandidates || 8))
+        mergeImageCandidates(candidates, candidate);
+    } else {
+      await response.body?.cancel();
+    }
+  } catch (error) {
+    if (!candidates.length) throw error;
+  }
+  return candidates.sort((a, b) => b.score - a.score).slice(0, config.webImageCandidates || 4);
+}
+
+export async function downloadWebImage(candidate, config) {
+  const response = await fetchPublicDocument(
+    candidate.url,
+    config,
+    "image/webp,image/png,image/jpeg,image/gif,image/bmp,*/*;q=0.8",
+    { kind: "image", referer: candidate.pageUrl || "" },
+  );
+  const mime = (response.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
+  if (!["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/bmp"].includes(mime)) {
+    await response.body?.cancel();
+    throw new Error("网页图片响应不是受支持的位图格式");
+  }
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > (config.webImageMaxBytes || 5_000_000)) {
+    await response.body?.cancel();
+    throw new Error("网页图片超过大小限制");
+  }
+  const buffer = await readLimited(response, config.webImageMaxBytes || 5_000_000);
+  if (!buffer.length) throw new Error("网页图片内容为空");
+  return { buffer, mime, url: response.url || candidate.url };
 }
 
 function errorMessage(error) {

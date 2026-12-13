@@ -686,7 +686,9 @@
       card.className = "board-block-enter bg-white/95 backdrop-blur-xs rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 relative overflow-hidden";
 
       let visualHtml = "";
-      if (step.visualType === "formula-callout") {
+      if (step.visualType === "pdf-figure") {
+        visualHtml = step.figureHtml || "";
+      } else if (step.visualType === "formula-callout") {
         visualHtml = `
           <div class="my-4 p-4 rounded-xl bg-slate-900 text-slate-50 shadow-inner overflow-x-auto">
             <div class="text-[10px] font-mono uppercase tracking-wider text-indigo-300 mb-1">${step.calloutLabel || "Core Mathematical Formulation"}</div>
@@ -719,6 +721,7 @@
         <div id="visual-container-${step.stepNumber}" class="opacity-0 transition-opacity duration-500">
           ${visualHtml}
         </div>
+        ${step.trailingNarrative ? `<p id="trailing-target-${step.stepNumber}" class="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-wrap"></p>` : ""}
         ${step.researchEvidenceHtml || ""}
       `;
 
@@ -731,7 +734,10 @@
         textEl.classList.remove("typing-cursor");
         visEl.classList.remove("opacity-0");
         renderMathInContainer(card);
-        scrollToBoardBottom();
+        const trailingEl = document.getElementById(`trailing-target-${step.stepNumber}`);
+        const finishStep = () => { renderMathInContainer(card); scrollToBoardBottom(); };
+        if (trailingEl) typewriteText(trailingEl, step.trailingNarrative || "", finishStep);
+        else finishStep();
       });
 
       if (appState.ttsEnabled && step.speech) {

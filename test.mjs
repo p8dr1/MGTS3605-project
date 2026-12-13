@@ -37,6 +37,13 @@ test("research source UI exposes all sources and direct unit links", async () =>
   assert.match(script, /research-source-list/);
   assert.match(script, /课程大纲/);
   assert.match(script, /书籍目录/);
+  assert.match(script, /本单元参考/);
+  assert.match(script, /isCanvasLocalSource/);
+  assert.match(script, /source\?\.visualContext/);
+  assert.match(script, /source\?\.imageUrls\?\.length/);
+  assert.match(html, /id="homeCoursewareFile"/);
+  assert.match(html, /id="openCanvasImport"/);
+  assert.match(html, /openBlankCourseEditor\(\)/);
 });
 
 test("course materials UI contains only Bailian PDF and preserves consent, progress and evidence", async () => {
@@ -57,7 +64,9 @@ test("course materials UI contains only Bailian PDF and preserves consent, progr
   assert.match(script, /阿里云百炼 Retrieve/);
   assert.doesNotMatch(script, /serverMode\.geminiModel/);
   assert.match(script, /body: file/);
-  assert.match(script, /data-pdf-rebuild/);
+  assert.match(script, /id="pdfFile"[^>]*multiple/);
+  assert.match(script, /data-pdf-append-document/);
+  assert.match(script, /endpoint\("pdf-append"\)/);
   assert.match(script, /pdf-jobs/);
   assert.match(script, /openPdfEvidence/);
   assert.match(script, /页码未返回/);
@@ -70,11 +79,12 @@ test("PDF document groups render counts, empty states, escaped errors and workin
   const bindings = new Map();
   const events = [];
   const element = () => ({ innerHTML: "", textContent: "", querySelectorAll: (selector) => bindings.get(selector) || [] });
-  for (const name of ["pdfDocumentList", "pdfJobList", "pdfLiveStatus"]) nodes.set(name, element());
+  for (const name of ["pdfDocumentList", "pdfJobList", "pdfLiveStatus", "pdfAppendBtn"]) nodes.set(name, element());
   const escapeHTML = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const context = vm.createContext({
     el: (name) => nodes.get(name), escapeHTML,
     serverMode: { pdfTextbook: "enabled" }, pdfActionPending: false,
+    pdfAppendSelections: new Map(), pdfModalCourseId: "course",
     lucide: { createIcons() {} },
     retryPdfIndex: (id) => events.push(["retry", id]),
     deleteFailedPdf: (id) => events.push(["delete", id]),
@@ -91,7 +101,6 @@ test("PDF document groups render counts, empty states, escaped errors and workin
   for (const [selector, dataset] of [
     ["[data-pdf-retry]", { pdfRetry: "failed" }],
     ["[data-pdf-delete]", { pdfDelete: "failed" }],
-    ["[data-pdf-rebuild]", { pdfRebuild: "ready" }],
     ["[data-pdf-open-course]", { pdfOpenCourse: "new-course" }],
   ]) bindings.set(selector, [{ dataset, addEventListener: (_name, callback) => callback() }]);
   context.renderPdfWorkflow(docs, [{ status: "completed", resultCourse: "new-course", progress: 100 }]);
@@ -106,8 +115,9 @@ test("PDF document groups render counts, empty states, escaped errors and workin
   assert.match(failed, /failed\.pdf/);
   assert.match(failed, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>/);
-  assert.match(nodes.get("pdfJobList").innerHTML, /重建任务/);
-  assert.deepEqual(events, [["retry", "failed"], ["delete", "failed"], ["rebuild", "ready"], ["open", "new-course"]]);
+  assert.match(nodes.get("pdfJobList").innerHTML, /资料生成任务/);
+  assert.match(uploaded, /data-pdf-append-document="ready"/);
+  assert.deepEqual(events, [["retry", "failed"], ["delete", "failed"], ["open", "new-course"]]);
   assert.match(failed, /aria-label="删除失败文档"/);
   assert.match(failed, /失败原因：/);
   assert.match(failed, /建议处理：/);
@@ -189,7 +199,7 @@ test("PDF duplicate upload feedback preserves server messages and polls only act
     assert.equal(nodes.pdfFile.value, "");
     assert.equal(nodes.pdfConsent.checked, false);
     assert.equal(button.disabled, false);
-    assert.equal(button.textContent, "上传并开始索引");
+    assert.equal(button.textContent, "逐份上传并开始索引");
   }
 });
 
@@ -543,8 +553,8 @@ test("REA model generation, contextual interruption, deepen cache and regenerati
     assert.ok(creationPrompt.includes("调研报告：课程大纲包含 Week 1 Foundations"));
     assert.ok(creationPrompt.includes("https://publisher.example/contents"));
     assert.ok(creationPrompt.includes('"id":"S1"'));
-    assert.ok(creationPrompt.includes('"sourceIds"'));
-    assert.ok(creationPrompt.includes("只能使用下方来源列表中真实存在的 id"));
+    assert.ok(creationPrompt.includes("不要返回 sourceIds"));
+    assert.ok(creationPrompt.includes("后端会根据单元内容和真实证据确定性分配来源编号"));
     assert.equal(calls[1].response_format.type, "json_object");
     assert.equal(c.research.kind, "deepseek-server-tool-trace");
     assert.equal(c.research.searchExecuted, true);
@@ -641,7 +651,7 @@ test("DeepSeek course generation is blocked when no real search trace exists", a
 });
 
 
-test("course creation rejects missing, malformed and fabricated unit sourceIds", async () => {
+test("course creation ignores missing, malformed and fabricated model sourceIds", async () => {
   const data = await mkdtemp(path.join(tmpdir(), "rea-citation-test-"));
   let app;
   const calls = [];
@@ -733,12 +743,15 @@ test("course creation rejects missing, malformed and fabricated unit sourceIds",
     });
     for (const [index, testCase] of cases.entries()) {
       const response = await request("/courses", "POST", { title: testCase.title });
-      assert.equal(response.status, 400);
-      assert.match(response.data.error, testCase.error);
+      assert.equal(response.status, 201, response.data.error);
+      const assigned = response.data.units[0].sourceIds;
+      assert.deepEqual(assigned, ["S1"], "缺失、错误类型和虚构编号均由真实证据重新分配");
+      assert.ok(!assigned.includes("S999"));
+      assert.ok(assigned.every((id) => response.data.research.sources.some((source) => source.id === id)));
       assert.equal(calls.length, (index + 1) * 2);
-      assert.equal((await request("/courses")).data.length, 3);
+      assert.equal((await request("/courses")).data.length, 4 + index);
     }
-    assert.ok(!(await request("/history")).data.some((item) => item.kind === "DeepSeek检索验证"));
+    assert.equal((await request("/history")).data.filter((item) => item.kind === "DeepSeek检索验证").length, cases.length);
   } finally {
     if (app) await app.stop();
     await new Promise((resolve) => stub.close(resolve));

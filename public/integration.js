@@ -8,6 +8,78 @@ const escapeHTML = (s) =>
         c
       ],
   );
+const COURSEWARE_FIGURE_MARKER = "[[COURSEWARE_FIGURE]]";
+function narrativeParagraphsHtml(text) {
+  return String(text || "").trim().split(/\n{2,}/).filter(Boolean).map((paragraph) =>
+    `<p class="my-3 whitespace-pre-wrap text-sm leading-7 text-slate-700">${formatInlineMarkdown(paragraph.trim()).replace(/\n/g, "<br>")}</p>`
+  ).join("");
+}
+function pdfFigureHtml(figure, compact = false) {
+  if (!figure) return "";
+  const isWeb = figure.sourceType === "web" || figure.type === "web-figure";
+  const external = isWeb ? safeExternalUrl(figure.sourceUrl) : "";
+  const imageExternal = isWeb ? safeExternalUrl(figure.imageSourceUrl) : "";
+  const assetId = /^[a-f0-9-]{36}$/i.test(String(figure.assetId || "")) ? figure.assetId : "";
+  const assetUrl = /^\/api\/visual-assets\/[a-f0-9-]{36}$/i.test(String(figure.assetUrl || ""))
+    ? figure.assetUrl
+    : assetId ? `/api/visual-assets/${assetId}` : "";
+  if (!isWeb && !assetUrl) return `<figure class="pdf-figure my-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900"><strong>图片未能显示</strong><p class="mt-2 leading-6">这页板书包含图片分析，但缺少有效的本地图片资产地址。请重新生成课程图解；不要把它当作成功的图文板书。</p></figure>`;
+  if (isWeb && !imageExternal && !external) return `<figure class="pdf-figure my-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900"><strong>网页图片链接未能显示</strong><p class="mt-2 leading-6">这页板书包含视觉分析，但缺少有效的网页原图链接和来源页面。请重新检查本讲图解。</p></figure>`;
+  const observations = (figure.visibleObservations || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("");
+  const uncertainties = (figure.uncertainties || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("");
+  const connections = (figure.evidenceConnections || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("");
+  const sources = (figure.sourceExcerpts || []).map((item) => `<details class="mt-2 rounded-lg border border-slate-200 bg-white p-3"><summary class="cursor-pointer min-h-11 font-semibold text-indigo-700">${escapeHTML(item.id)} · 对应原文</summary><p class="mt-2 whitespace-pre-wrap leading-6 text-slate-600">${escapeHTML(item.text)}</p></details>`).join("");
+  const sourceLabel = figure.sourceLabel || (isWeb
+    ? `《${figure.sourceTitle || figure.fileName || "网页资料"}》中的网页图片`
+    : `《${figure.fileName || "课程资料"}》第 ${Number(figure.pageNumber) || 1} 页图片`);
+  const sourceMeta = isWeb
+    ? `${external ? `<a href="${escapeHTML(external)}" target="_blank" rel="noopener noreferrer" class="min-h-11 inline-flex items-center font-semibold text-indigo-700 underline">查看来源页面</a>` : "网页来源"}${figure.originalWidth ? `<span> · 原图 ${Number(figure.originalWidth)}×${Number(figure.originalHeight)}</span>` : ""}`
+    : figure.imageBinding === "bailian.metadata.image_url"
+      ? `<span>百炼切片直接绑定 · 已保存本地资产${figure.originalWidth ? ` · ${Number(figure.originalWidth)}×${Number(figure.originalHeight)}` : ""}</span>`
+      : `<span>第 ${Number(figure.pageNumber)} 页 · 区域 ${escapeHTML((figure.bbox || []).join(" / "))}</span>`;
+  const mediaHtml = isWeb
+    ? `<div class="space-y-3 bg-white p-4"><p class="text-xs leading-6 text-slate-600">网页图片不直接嵌入板书；后端仍按原流程完成视觉分析。点击或复制以下原图链接查看。</p>${imageExternal ? `<a href="${escapeHTML(imageExternal)}" target="_blank" rel="noopener noreferrer" class="block min-h-11 break-all rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 font-mono text-xs leading-6 text-indigo-700 underline">${escapeHTML(imageExternal)}</a>` : `<p class="rounded-lg bg-amber-50 p-3 text-xs leading-6 text-amber-950">旧记录未保存图片直链，请通过上方“查看来源页面”查找原图。</p>`}</div>`
+    : `<a href="${escapeHTML(assetUrl)}" target="_blank" rel="noopener" class="block bg-white p-3" title="打开课件原图"><img src="${escapeHTML(assetUrl)}" alt="${escapeHTML(figure.alt)}" loading="lazy" class="mx-auto max-h-[560px] w-auto max-w-full rounded-lg object-contain" onerror="this.style.display='none';this.parentElement.querySelector('.asset-load-error').classList.remove('hidden')"><div class="asset-load-error hidden rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">图片文件加载失败。正文中的读图分析不能替代原图，请检查本地资产或重新生成课程图解。</div></a>`;
+  return `<figure class="pdf-figure my-4 overflow-hidden rounded-2xl border border-indigo-100 bg-indigo-50/40">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 bg-white px-4 py-2 text-[11px] text-slate-600"><span class="font-semibold text-indigo-700">${isWeb ? "网页图片链接" : "课件原图"}</span>${sourceMeta}</div>
+    ${mediaHtml}
+    <figcaption class="space-y-2 p-4 text-xs leading-6 text-slate-700"><h4 class="text-sm font-bold text-slate-900">${escapeHTML(sourceLabel)}</h4>
+      ${figure.title ? `<p class="font-medium text-slate-600">${escapeHTML(figure.title)}</p>` : ""}
+      <details class="rounded-lg border border-slate-200 bg-white p-3"><summary class="cursor-pointer min-h-11 font-semibold text-indigo-700">图像观察与教材依据</summary><div class="mt-2 space-y-3">
+        ${observations ? `<div><strong class="text-slate-900">图中直接可见</strong><ul class="ml-5 list-disc">${observations}</ul></div>` : ""}
+        ${figure.visualReasoning ? `<div><strong class="text-slate-900">模型独立读图分析</strong><p class="mt-1 whitespace-pre-wrap">${escapeHTML(figure.visualReasoning)}</p></div>` : ""}
+        ${connections ? `<div><strong class="text-slate-900">与教材其他段落及 Web Search 证据的联系</strong><ul class="ml-5 list-disc">${connections}</ul></div>` : ""}
+        ${figure.knowledgeIntegration ? `<div><strong class="text-slate-900">结合模型通用知识的解释</strong><p class="mt-1 whitespace-pre-wrap">${escapeHTML(figure.knowledgeIntegration)}</p></div>` : ""}
+        ${figure.explanation ? `<div><strong class="text-slate-900">综合教学解释</strong><p class="mt-1 whitespace-pre-wrap">${escapeHTML(figure.explanation)}</p></div>` : ""}
+        ${figure.teachingRelevance ? `<p><strong class="text-slate-900">教学用途：</strong>${escapeHTML(figure.teachingRelevance)}</p>` : ""}
+        ${uncertainties ? `<div class="rounded-lg bg-amber-50 p-3 text-amber-950"><strong>不能仅凭图片确认</strong><ul class="ml-5 list-disc">${uncertainties}</ul></div>` : ""}
+        ${figure.question && !compact ? `<p><strong>观察问题：</strong>${escapeHTML(figure.question)}</p>` : ""}
+        ${(figure.sourceTextIds?.length || sources) ? `<div class="text-slate-500">文本证据：${escapeHTML((figure.sourceTextIds || []).join("、") || "见下方")}${sources}</div>` : ""}
+      </div></details>
+    </figcaption></figure>`;
+}
+function renderNarrativeWithFigure(container, narration, figure) {
+  if (!container) return;
+  const parts = String(narration || "").split(COURSEWARE_FIGURE_MARKER);
+  container.innerHTML = parts.length === 2
+    ? narrativeParagraphsHtml(parts[0]) + pdfFigureHtml(figure) + narrativeParagraphsHtml(parts[1])
+    : narrativeParagraphsHtml(narration) + pdfFigureHtml(figure);
+  renderMathInContainer(container);
+}
+
+function insertPdfFigureAdaptBoard(question, figure) {
+  if (!figure || !el("whiteboardContent")) return;
+  const block = document.createElement("section");
+  block.className = "board-block-enter rounded-2xl border-2 border-amber-300 bg-amber-50/60 p-4 shadow-sm";
+  block.innerHTML = `<div class="mb-2 flex flex-wrap items-center justify-between gap-2"><span class="rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white">ADAPT · 代理补充图解</span><span class="text-[11px] text-amber-900">针对提问：${escapeHTML(question.slice(0, 40))}</span></div><div class="adapt-visual-narrative"></div><button type="button" onclick="resumeMainLecture()" class="mt-2 min-h-11 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">继续原课程讲解</button>`;
+  const narrative = figure.integratedNarration || "";
+  if (narrative) renderNarrativeWithFigure(block.querySelector(".adapt-visual-narrative"), narrative, figure);
+  else block.querySelector(".adapt-visual-narrative").innerHTML = pdfFigureHtml(figure, true);
+  el("whiteboardContent").appendChild(block);
+  lucide.createIcons();
+  block.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 let savedCourses = [],
   allSavedCourses = [],
   activeCourse = null,
@@ -120,6 +192,119 @@ async function request(path, method = "GET", data) {
   return x;
 }
 const endpoint = (action) => "/courses/" + activeCourse.id + "/" + action;
+let homeCoursewareDraftId = "";
+let homeCoursewareDocs = [];
+let homeCoursewarePollTimer = null;
+let homeCoursewareUploadPending = false;
+
+function renderHomeCourseware() {
+  const list = el("homeCoursewareList");
+  if (!list) return;
+  list.innerHTML = homeCoursewareDocs.map((doc) => {
+    const active = ["uploaded", "indexing"].includes(doc.status);
+    const failed = doc.status === "failed";
+    return `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-[11px]"><span class="min-w-0 flex-1 truncate font-medium text-slate-700" title="${escapeHTML(doc.name)}">${escapeHTML(doc.name)}</span><span class="${failed ? "text-rose-700" : doc.status === "ready" ? "text-emerald-700" : "text-indigo-700"}">${escapeHTML(doc.stage || doc.status)}</span>${failed ? `<button type="button" onclick="retryHomeCourseware('${escapeHTML(doc.id)}')" class="min-h-11 px-2 text-indigo-700 underline">重试</button>` : ""}${active ? '<span class="text-slate-400">索引中</span>' : ""}</div>`;
+  }).join("");
+}
+
+async function ensureHomeCoursewareDraft() {
+  if (homeCoursewareDraftId) return homeCoursewareDraftId;
+  const draft = await request("/course-drafts", "POST", { title: el("homeTopic")?.value.trim() || "课程资料草稿" });
+  homeCoursewareDraftId = draft.id;
+  return draft.id;
+}
+
+async function refreshHomeCourseware() {
+  if (!homeCoursewareDraftId) return [];
+  homeCoursewareDocs = await request("/courses/" + homeCoursewareDraftId + "/pdf-documents");
+  renderHomeCourseware();
+  return homeCoursewareDocs;
+}
+
+async function pollHomeCourseware() {
+  clearTimeout(homeCoursewarePollTimer);
+  if (!homeCoursewareDraftId) return;
+  try {
+    const docs = await refreshHomeCourseware();
+    if (docs.some((doc) => ["uploaded", "indexing"].includes(doc.status)))
+      homeCoursewarePollTimer = setTimeout(pollHomeCourseware, 1200);
+  } catch {
+    homeCoursewarePollTimer = setTimeout(pollHomeCourseware, 2500);
+  }
+}
+
+async function uploadHomeCourseware(input) {
+  const files = [...(input?.files || [])];
+  if (!files.length || homeCoursewareUploadPending) return;
+  if (serverMode?.pdfTextbook !== "enabled") {
+    showToast("请先在服务端配置百炼 AccessKey、WORKSPACE_ID 和 LLM_API_KEY");
+    input.value = "";
+    return;
+  }
+  if (!el("homeCoursewareConsent").checked) {
+    showToast("上传课件前请先确认云端处理授权");
+    input.value = "";
+    return;
+  }
+  homeCoursewareUploadPending = true;
+  try {
+    const draftId = await ensureHomeCoursewareDraft();
+    for (const file of files) {
+      if (/\.(exe|dll|com|msi|dmg|pkg|app|so|dylib|bin|zip|rar|7z|gz|tar|iso|apk|ipa|jar)$/i.test(file.name))
+        throw new Error(`${file.name} 属于可执行程序、安装包或压缩归档，请解压后上传其中的课件、文本或图片`);
+      if (file.size > (Number(serverMode?.pdfMaxBytes) || 100e6)) throw new Error(`${file.name} 超过课件大小限制`);
+      el("homeCreateStatus").textContent = `正在上传 ${file.name}…`;
+      const response = await fetch(`/api/courses/${draftId}/pdf-documents`, {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-File-Name": encodeURIComponent(file.name),
+          "X-PDF-Consent": "aliyun-bailian-courseware-v2",
+        },
+        body: file,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `${file.name} 上传失败`);
+      await refreshHomeCourseware();
+    }
+    input.value = "";
+    el("homeCreateStatus").textContent = "课件已开始索引；可继续制定调研计划，全部就绪后即可生成课程。";
+    pollHomeCourseware();
+  } catch (e) {
+    showToast(e.message);
+    el("homeCreateStatus").textContent = e.message;
+  } finally {
+    homeCoursewareUploadPending = false;
+  }
+}
+
+async function retryHomeCourseware(documentId) {
+  if (!homeCoursewareDraftId) return;
+  await request(`/courses/${homeCoursewareDraftId}/pdf-documents/${documentId}/retry`, "POST", {});
+  await refreshHomeCourseware();
+  pollHomeCourseware();
+}
+
+async function ensureHomeCoursewareReady() {
+  if (!homeCoursewareDraftId) return "";
+  while (true) {
+    const docs = await refreshHomeCourseware();
+    if (docs.some((doc) => doc.status === "failed")) throw new Error("有课件索引失败，请先在首页点击重试");
+    if (!docs.some((doc) => ["uploaded", "indexing"].includes(doc.status))) return homeCoursewareDraftId;
+    el("homeCreateStatus").textContent = "正在等待课件完成百炼解析与索引…";
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+  }
+}
+
+function resetHomeCourseware() {
+  clearTimeout(homeCoursewarePollTimer);
+  homeCoursewareDraftId = "";
+  homeCoursewareDocs = [];
+  if (el("homeCoursewareFile")) el("homeCoursewareFile").value = "";
+  if (el("homeCoursewareConsent")) el("homeCoursewareConsent").checked = false;
+  renderHomeCourseware();
+}
+
 let courseGenerationPollTimer = null;
 let activeCourseGenerationId = "";
 let lastCourseGenerationStep = 1;
@@ -312,7 +497,7 @@ async function enableChapterMode() {
 function safeExternalUrl(value) {
   try {
     const url = new URL(String(value || ""));
-    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.toString() : "";
   } catch {
     return "";
   }
@@ -333,12 +518,12 @@ function researchSources() {
   ).filter(
     (source) =>
       isCanvasLocalSource(source) || safeExternalUrl(source?.url) ||
-      (source?.kind === "pdf" && String(source?.text || "").trim()),
+      (source?.kind === "pdf" && (String(source?.text || "").trim() || String(source?.visualContext || "").trim() || source?.imageUrls?.length)),
   );
 }
 function researchSourceKind(source) {
   if (isCanvasLocalSource(source)) return "Canvas 本地固定版本";
-  if (source?.kind === "pdf") return "PDF 教材原文";
+  if (source?.kind === "pdf") return source?.imageOnly ? "课件图片证据" : "PDF 教材原文";
   const text = [source.title, source.snippet, ...(source.queries || [])].join(" ");
   if (/syllabus|课程大纲|教学大纲|course outline|opencourseware/i.test(text))
     return "课程大纲";
@@ -469,8 +654,8 @@ function openPdfEvidence(id) {
       escapeHTML(pdfPageLabel(source)) +
       '</span></div><p class="research-source-snippet"><strong>用途：</strong>' +
       escapeHTML(source.usage || "用于生成对应单元的课程内容") +
-      '</p><h4 class="text-sm font-semibold mt-5 mb-2">PDF 原文证据</h4><p class="research-source-evidence">' +
-      escapeHTML(source.text) +
+      '</p><h4 class="text-sm font-semibold mt-5 mb-2">' + (source.imageOnly ? '课件图片的对应文字上下文' : 'PDF 原文证据') + '</h4><p class="research-source-evidence">' +
+      escapeHTML(source.text || source.visualContext || "此切片仅包含图片；请在对应讲次查看已保存的本地原图与视觉分析。") +
       '</p><h4 class="text-sm font-semibold mt-5 mb-2">检索说明</h4><p class="research-source-snippet whitespace-pre-wrap">' +
       escapeHTML(source.purpose || "检索服务未返回额外说明") +
       "</p>" +
@@ -488,7 +673,7 @@ function openResearchSources() {
   }
   const items = sources
     .map((source, index) => {
-      const id = String(source.id || (source.kind === "pdf" ? "P" : "S") + (index + 1));
+      const id = String(source.id || (source.kind === "pdf" ? "M" : "S") + (index + 1));
       const title = String(source.title || researchSourceHost(source) || id);
       if (isCanvasLocalSource(source)) return `<article class="research-source-item"><div><div class="research-source-meta"><span>${escapeHTML(id)}</span><span>Canvas 本地固定版本</span></div><h4 class="research-source-title">${escapeHTML(title)}</h4>${canvasSourceHtml(source)}</div></article>`;
       if (source.kind === "pdf")
@@ -540,7 +725,7 @@ function openResearchSources() {
   dialog(
     '<h3 class="font-bold mb-2">参考资料 <span class="text-sm text-slate-500">' +
       sources.length +
-      ' 项</span></h3><p class="research-source-intro">S 编号为网络资料，点击可访问原网站；Canvas 本地资料仅通过本课程固定版本入口查看，可核对摘录和页码，历史不可用时不会替换为最新文件；P 编号为 PDF 原文证据，可核对文件名、章节、页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p><div class="research-source-list">' +
+      ' 项</span></h3><p class="research-source-intro">S 编号为网络资料，点击可访问原网站；Canvas 本地资料仅通过本课程固定版本入口查看，可核对摘录和页码，历史不可用时不会替换为最新文件；M 编号为资料切片编号（不是页码），旧课程仍兼容 P 编号；可核对文件名、章节、独立页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p><div class="research-source-list">' +
       items +
       "</div>",
   );
@@ -663,6 +848,9 @@ function stepsFrom(slides) {
       ? REAContent.cleanResearchNarration(rawExplanation)
       : rawExplanation;
     const claims = isResearchSupplement && Array.isArray(s.claims) ? s.claims : [];
+    const coherentNarration = fullExplanation || bullets.join("\n\n");
+    const figureParts = s.pdfFigure ? coherentNarration.split(COURSEWARE_FIGURE_MARKER) : [coherentNarration];
+    const hasInlineFigure = figureParts.length === 2;
     const researchEvidenceHtml = claims.length
       ? `<details class="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 text-xs text-slate-700"><summary class="cursor-pointer min-h-11 flex items-center font-semibold text-indigo-800">查看观点与证据（${claims.length}）</summary><div class="mt-2 space-y-2">${claims.map((claim) => {
           const status = claimLabels[claim.status] ? claim.status : "insufficient";
@@ -674,10 +862,12 @@ function stepsFrom(slides) {
       stepNumber: i + 1,
       tag: "板书 " + String(i + 1).padStart(2, "0"),
       title: escapeHTML(s.title),
-      narrative: isResearchSupplement && fullExplanation ? fullExplanation : bullets.join("\n\n"),
-      speech: fullExplanation || bullets.join("。"),
+      narrative: hasInlineFigure ? figureParts[0] : coherentNarration,
+      trailingNarrative: hasInlineFigure ? figureParts[1] : "",
+      speech: coherentNarration.split(COURSEWARE_FIGURE_MARKER).join(s.pdfFigure?.sourceType === "web" ? "网页资料原图" : "课件原图"),
       formula: escapeHTML(REAMath.normalizeFormula(s.formula)),
-      visualType: s.formula ? "formula-callout" : "",
+      visualType: s.pdfFigure ? "pdf-figure" : s.formula ? "formula-callout" : "",
+      figureHtml: s.pdfFigure ? pdfFigureHtml(s.pdfFigure) : "",
       calloutLabel: "本节核心关系",
       calloutText: fullExplanation || "结合例子理解公式的条件与含义。",
       researchEvidenceHtml: researchEvidenceHtml + canvasSourceHtml(s.canvasSource),
@@ -932,7 +1122,25 @@ async function showStage(stage, count = 0) {
       ? stepsFrom(l.deepSlides)
       : l.originalSteps || stepsFrom(l.slides);
   appState.renderedStepCount = 0;
-  el("whiteboardContent").innerHTML = "";
+  const visualStatus = activeCourse.visualStatus;
+  const visualWarning = stage === "lecture" && visualStatus?.state === "partial"
+    ? `<details class="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950"><summary class="cursor-pointer font-semibold">部分图片检查未满足要求：查看真实原因</summary><p class="mt-2">已检查 ${Number(visualStatus.examined) || 0} 个页面或网页候选，新增 ${Number(visualStatus.inserted) || 0} 个课件原图或 Web 链接，完成 ${Number(visualStatus.webAnalyzed) || 0} 项 WebSearch 图片视觉分析。</p><ul class="mt-2 ml-5 list-disc space-y-1">${(visualStatus.warnings || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("")}</ul></details>`
+    : "";
+  const hasLessonFigure = l.slides?.some((slide) => slide.pdfFigure);
+  const currentVisualPolicy = ["auto", "required", "courseware", "courseware-required", "web-required", "none"].includes(l.visualPolicy) ? l.visualPolicy : "auto";
+  const visualDecisionHtml = (l.visualDecisions || []).slice(-6).map((decision) => {
+    const status = { selected: "已选用", skipped: "不插入", failed: "未成功" }[decision.status] || "已检查";
+    return `<li><strong>${status} · ${escapeHTML(decision.sourceLabel || "候选资料")}</strong>：${escapeHTML(decision.reason || "未记录理由")}</li>`;
+  }).join("");
+  const visualControls = stage === "lecture" && !course.readOnlySnapshot
+    ? `<div class="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950">
+      <div class="flex flex-wrap items-center gap-3"><label for="lessonVisualPolicy" class="font-semibold">本讲插图</label><select id="lessonVisualPolicy" class="min-h-11 rounded-lg border border-indigo-300 bg-white px-3 text-slate-800">
+        <option value="auto" ${currentVisualPolicy === "auto" ? "selected" : ""}>自动 · 课件图优先</option><option value="required" ${currentVisualPolicy === "required" ? "selected" : ""}>必须插图（课件或 Web 链接）</option><option value="courseware" ${currentVisualPolicy === "courseware" ? "selected" : ""}>仅使用课件图</option><option value="courseware-required" ${currentVisualPolicy === "courseware-required" ? "selected" : ""}>必须插入上传课件图片</option><option value="web-required" ${currentVisualPolicy === "web-required" ? "selected" : ""}>必须分析 WebSearch 图片</option><option value="none" ${currentVisualPolicy === "none" ? "selected" : ""}>本讲不插图</option>
+      </select><button type="button" onclick="refreshLessonVisuals()" class="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">${hasLessonFigure ? "按设置重新选图" : "重新检查并插入图片"}</button></div>
+      <p class="mt-2 leading-6">${hasLessonFigure ? "重新选图会替换本讲已绑定原图。" : "当前讲次没有已绑定原图；正文中的“图中”必须改成精确课件页码或纯文字讲解。"}未配置视觉模型时，仍可选择“本讲不插图”修正正文。</p>
+      ${visualDecisionHtml ? `<details class="mt-2 rounded-lg bg-white p-3"><summary class="min-h-11 cursor-pointer font-semibold text-indigo-700">选图依据与未插入原因</summary><ul class="mt-2 ml-5 list-disc space-y-1 leading-6 text-slate-700">${visualDecisionHtml}</ul></details>` : ""}
+    </div>` : "";
+  el("whiteboardContent").innerHTML = visualWarning + visualControls;
   el("interruptBanner").classList.add("hidden");
   setREAState("execute");
   if (count > 0) {
@@ -948,6 +1156,29 @@ async function showStage(stage, count = 0) {
         );
   } else startBoardPlayback();
 }
+refreshLessonVisuals = async () => {
+  const course = activeCourse, lesson = currentLesson();
+  if (!course || !lesson || course.readOnlySnapshot) return;
+  const target = captureView(), courseId = course.id, lessonId = lesson.id;
+  const policy = el("lessonVisualPolicy")?.value || lesson.visualPolicy || "auto";
+  const key = `visuals:${courseId}:${lessonId}`;
+  return runFrontendTask({ key, label: `课件图解 · ${lesson.title}`, lock: lessonLock(courseId, lessonId), target }, async () => {
+    if (isCurrentView(target)) {
+      setREAState("reason");
+      showToast(policy === "none" ? "正在移除本讲原图并修正正文指代" : policy === "web-required" ? "正在下载网页候选并执行 WebSearch 图片视觉分析" : "正在按设置重新选图，并校验正文与图片是否一致");
+    }
+    const result = await request(`/courses/${courseId}/visuals/refresh`, "POST", { lessonId, policy, force: true });
+    if (!result) throw new Error("图解任务未返回结果");
+    if (activeCourse?.id === courseId) activeCourse = result.course;
+    if (isCurrentView(target)) {
+      syncView();
+      await showStage("lecture");
+      setREAState("execute");
+    }
+    showToast(result.result.webAnalyzed ? `已完成 ${result.result.webAnalyzed} 项 WebSearch 图片视觉分析，新增 ${result.result.inserted} 个原图链接` : result.result.inserted ? `已新插入 ${result.result.inserted} 张课件原图` : result.result.reconciled ? `未新增图片，已修正 ${result.result.reconciled} 处正文图片指代` : "本轮没有新增图片；请查看选图依据或失败原因");
+    return result;
+  });
+};
 switchStage = async (stage) => {
   const version = beginNavigation();
   try {
@@ -1025,24 +1256,24 @@ function practiceControls() {
     return '<div id="practiceDocuments" class="practice-controls">正在读取可用课件…</div>';
   }
   const practice = currentLesson().practice;
-  const selected = practice?.documentIds || (practice?.documentId ? [practice.documentId] : docs.map(doc => doc.id));
-  const selector = chapterMode ? '<fieldset class="chapter-pdf-selection"><legend>选择本章课件（可多选）</legend>' + docs.map(doc => doc.canvasVersion ? canvasVersionHtml(doc, 'data-practice-version', (practice?.versionIds || []).includes(doc.id)) : `<label><input type="checkbox" data-practice-document value="${escapeHTML(doc.id)}" ${selected.includes(doc.id) ? "checked" : ""}>${escapeHTML(doc.name)}</label>`).join("") + (!docs.length ? '<p>本章暂无已索引课件</p>' : '') + '</fieldset>' : '<label for="practiceDocument">选择该讲课件</label><select id="practiceDocument" class="practice-select" ' + (!docs.length ? "disabled" : "") + '>' +
-    (docs.length ? docs.map(doc => '<option value="' + escapeHTML(doc.id) + '" ' + (doc.canvasVersion ? 'data-canvas-version="1" ' : '') + ((doc.canvasVersion ? (practice?.versionIds || []).includes(doc.id) : practice?.documentId === doc.id) ? "selected" : "") + '>' + escapeHTML(doc.name) + (doc.canvasVersion ? " · Canvas" : "") + '</option>').join("") : '<option>暂无已索引课件</option>') + '</select>';
-  return '<section id="practiceDocuments" class="practice-controls">' + selector + (docs.some(doc => doc.canvasVersion) ? '<label class="settings-check"><input type="checkbox" id="practiceCanvasConsent">我明确同意将所选 Canvas 版本文本发送给已配置模型用于出题；未同意不会发送。</label>' : '') + '<button type="button" class="pdf-action pdf-rebuild-primary practice-generate" onclick="generateLessonPractice(this)" ' + (!docs.length ? "disabled" : "") + '>生成本讲10题（8选择＋2解答）</button><p class="text-xs text-slate-500 mt-2">仅依据所选课件检索出题；解答题对照参考答案自评，不进行 AI 自动评分。' + (!docs.length ? (canvasMode ? '请先完成 Canvas 课件导入。' : '请先在「课程资料」上传并完成 PDF 索引。') : '') + '</p></section>';
+  const selected = practice?.documentIds || (practice?.documentId ? [practice.documentId] : docs.filter(doc => !doc.canvasVersion).map(doc => doc.id));
+  const selectedVersions = practice?.versionIds || [];
+  const selector = '<fieldset class="chapter-pdf-selection"><legend>选择本讲资料（PDF / Canvas 均可多选）</legend>' + docs.map(doc => doc.canvasVersion
+    ? canvasVersionHtml(doc, 'data-practice-version', selectedVersions.includes(doc.id))
+    : `<label><input type="checkbox" data-practice-document value="${escapeHTML(doc.id)}" ${selected.includes(doc.id) ? "checked" : ""}>${escapeHTML(doc.name)}</label>`).join("") + (!docs.length ? `<p>${chapterMode ? "本章" : "本讲"}暂无已索引课件</p>` : '') + '</fieldset>';
+  return '<section id="practiceDocuments" class="practice-controls">' + selector + (docs.some(doc => doc.canvasVersion) ? '<label class="settings-check"><input type="checkbox" id="practiceCanvasConsent">我明确同意将所选 Canvas 版本文本发送给已配置模型用于出题；未同意不会发送。</label>' : '') + '<button type="button" class="pdf-action pdf-rebuild-primary practice-generate" onclick="generateLessonPractice(this)" ' + (!docs.length ? "disabled" : "") + '>生成本讲10题（8选择＋2解答）</button><p class="text-xs text-slate-500 mt-2">仅依据所选课件检索出题；多选时10题整体必须实际引用每份资料。解答题对照参考答案自评，不进行 AI 自动评分。' + (!docs.length ? (canvasMode ? '请先完成 Canvas 课件导入。' : '请先在「课程资料」上传并完成 PDF 索引。') : '') + '</p></section>';
 }
 async function generateLessonPractice(btn) {
   if (activeCourse?.readOnlySnapshot) return showToast("自动快照只读，请进入我的章节。");
   if (!currentLesson()) return;
   const chapterMode = isChapterCourse();
-  const selectedOption = el("practiceDocument")?.selectedOptions?.[0];
-  const selectedCanvasVersion = selectedOption?.dataset.canvasVersion ? selectedOption.value : "";
-  const documentIds = chapterMode ? [...document.querySelectorAll('[data-practice-document]:checked')].map(node => node.value) : (selectedCanvasVersion ? [] : [el("practiceDocument")?.value].filter(Boolean));
-  const versionIds = chapterMode ? [...document.querySelectorAll('[data-practice-version]:checked')].map(node => node.value) : (selectedCanvasVersion ? [selectedCanvasVersion] : []);
-  if (!documentIds.length && !versionIds.length) return showToast("请选择本章课件");
+  const documentIds = [...document.querySelectorAll('[data-practice-document]:checked')].map(node => node.value);
+  const versionIds = [...document.querySelectorAll('[data-practice-version]:checked')].map(node => node.value);
+  if (!documentIds.length && !versionIds.length) return showToast(`请选择${chapterMode ? "本章" : "本讲"}课件`);
   if (documentIds.length + versionIds.length > 8) return showToast("一次练习最多选择 8 份资料，请减少选择");
   if (versionIds.length && !el("practiceCanvasConsent")?.checked) return showToast("请明确同意将 Canvas 文本发送给已配置模型");
   if (versionIds.length && serverMode?.mode !== "live") return showToast("请先配置模型 key");
-  if (chapterMode && documentIds.length && serverMode?.pdfTextbook !== "enabled") return showToast("包含 PDF 时需先配置百炼");
+  if (documentIds.length && serverMode?.pdfTextbook !== "enabled") return showToast("包含 PDF 时需先配置百炼");
   const courseId = activeCourse.id, lessonId = currentLesson().id, target = captureView();
   const key = `practice:${courseId}:${lessonId}:${documentIds.slice().sort().join(",")}:${versionIds.slice().sort().join(",")}`;
   if (frontendTasks.get(key)?.status === "running") return frontendTasks.get(key).promise;
@@ -1051,7 +1282,7 @@ async function generateLessonPractice(btn) {
     btn.disabled = true;
     btn.textContent = "正在检索课件并生成10题…";
     try {
-      await request(`/courses/${courseId}/practice`, "POST", { lesson: lessonId, ...(chapterMode ? { documentIds, versionIds, ...(versionIds.length ? { consentCanvas: true } : {}) } : { documentId: documentIds[0] }) });
+      await request(`/courses/${courseId}/practice`, "POST", { lesson: lessonId, documentIds, versionIds, ...(versionIds.length ? { consentCanvas: true } : {}) });
       const latest = await request("/courses/" + courseId);
       if (activeCourse?.id === courseId) {
         const lesson = courseLessons().find(item => item.id === lessonId);
@@ -1069,7 +1300,13 @@ function practiceSourcesHtml(question, practice) {
   return '<details class="practice-source"><summary>课件出处 · ' + (question.origin === "original" ? "课件原题" : "依据课件改编") + '</summary>' + question.sourceIds.map((id) => {
     const source = practice.sources.find((s) => s.id === id);
     if (isCanvasLocalSource(source)) return canvasSourceHtml(source);
-    return source ? '<p><strong>' + escapeHTML(source.id + " · " + source.fileName + " · " + (source.pageNumber ? "第" + source.pageNumber + "页" : "页码未返回")) + '</strong></p><p class="whitespace-pre-wrap">' + escapeHTML(source.text) + '</p>' : "";
+    if (!source) return '<p class="text-xs text-rose-700">这条旧练习引用的资料切片已不可用，请重新生成练习。</p>';
+    const imageUrls = [...new Set((Array.isArray(source.imageUrls) ? source.imageUrls : []).map(safeExternalUrl).filter(Boolean))].slice(0, 4);
+    const images = imageUrls.map((url, index) => `<figure class="my-3 rounded-lg border border-indigo-100 bg-white p-2"><a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer" class="block"><img src="${escapeHTML(url)}" alt="${escapeHTML(source.fileName || "课件")}的百炼绑定图片 ${index + 1}" loading="lazy" referrerpolicy="no-referrer" class="mx-auto max-h-[480px] max-w-full object-contain" onerror="this.style.display='none';this.parentElement.querySelector('.practice-image-error').classList.remove('hidden')"><span class="practice-image-error hidden mt-2 block text-xs text-rose-700">图片加载失败，可点击此链接打开原图；文字出处仍可核对。</span></a><figcaption class="mt-1 text-[11px] text-slate-500">百炼 metadata.image_url 绑定图片 ${index + 1}</figcaption></figure>`).join("");
+    const page = Number.isInteger(source.pageNumber) && source.pageNumber > 0 ? `第 ${source.pageNumber} 页` : "页码未返回";
+    const text = String(source.text || "").trim();
+    const context = String(source.visualContext || "").trim();
+    return `<section class="my-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-700"><p><strong>资料切片 ${escapeHTML(source.id)}（编号不是页码） · ${escapeHTML(source.fileName || source.title || "课件")} · ${page}</strong></p>${images}${text ? `<p class="mt-2 font-semibold text-slate-800">对应文字片段</p><p class="whitespace-pre-wrap">${escapeHTML(text)}</p>` : ""}${context ? `<p class="mt-2 font-semibold text-slate-800">同页／邻近文字上下文（不是图片自身文字）</p><p class="whitespace-pre-wrap">${escapeHTML(context)}</p>` : ""}${!text && !context ? '<p class="mt-2 text-slate-500">此切片没有返回文字片段；请结合绑定图片和原课件核对。</p>' : ""}</section>`;
   }).join("") + '</details>';
 }
 function latestPracticeAttempt(practice) {
@@ -1234,6 +1471,7 @@ let pdfPollTimer = null;
 let pdfModalCourseId = "";
 let pdfActionPending = false;
 let pendingPdfJob = null;
+const pdfAppendSelections = new Map();
 function formatPdfSize(bytes) {
   const size = Number(bytes) || 0;
   return size >= 1e6
@@ -1293,6 +1531,9 @@ function renderPdfWorkflow(docs, jobs) {
   const jobList = el("pdfJobList");
   if (!list || !jobList) return;
   const enabled = serverMode?.pdfTextbook === "enabled";
+  const selected = pdfAppendSelections.get(pdfModalCourseId) || new Set();
+  pdfAppendSelections.set(pdfModalCourseId, selected);
+  for (const id of selected) if (!docs.some((doc) => doc.id === id && doc.canRebuild)) selected.delete(id);
   const renderDocument = (doc) => {
           const actions = [];
           if (doc.status === "failed")
@@ -1305,11 +1546,12 @@ function renderPdfWorkflow(docs, jobs) {
             );
           if (doc.canRebuild)
             actions.push(
-              '<button type="button" class="pdf-action pdf-rebuild-primary px-3 rounded-xl text-white text-xs font-semibold" data-pdf-rebuild="' +
+              '<label class="chapter-document-check"><input type="checkbox" data-pdf-append-document="' +
                 escapeHTML(doc.id) +
                 '" ' +
                 (enabled ? "" : "disabled") +
-                ">依据此 PDF 创建课程新版本</button>",
+                (selected.has(doc.id) ? " checked" : "") +
+                '><span>用于联合追加</span></label>',
             );
           const outline = doc.outline?.units?.length
             ? '<details class="mt-2"><summary class="cursor-pointer min-h-11 flex items-center text-xs font-semibold text-indigo-700">查看识别出的课程骨架</summary><ol class="list-decimal pl-5 text-xs leading-6 text-slate-600">' +
@@ -1360,7 +1602,7 @@ function renderPdfWorkflow(docs, jobs) {
   list.innerHTML = group("pdfUploadedTitle", "已上传文档", uploaded, "暂无已上传文档。") +
     group("pdfFailedTitle", "上传失败文档", failed, "暂无上传失败文档。");
   jobList.innerHTML = jobs.length
-    ? '<h4 class="text-xs font-bold text-slate-700 mt-5 mb-1">重建任务</h4>' +
+    ? '<h4 class="text-xs font-bold text-slate-700 mt-5 mb-1">资料生成任务</h4>' +
       jobs
         .map(
           (job) =>
@@ -1381,7 +1623,7 @@ function renderPdfWorkflow(docs, jobs) {
             (job.status === "completed" && job.resultCourse
               ? '<button type="button" class="pdf-action mt-2 px-3 rounded-xl border border-indigo-300 text-xs text-indigo-700 hover:bg-indigo-50" data-pdf-open-course="' +
                 escapeHTML(job.resultCourse) +
-                '">打开新课程版本</button>'
+                '">' + (job.kind === "append" ? "打开更新后的原课程" : "打开新课程版本") + '</button>'
               : "") +
             "</article>",
         )
@@ -1393,9 +1635,21 @@ function renderPdfWorkflow(docs, jobs) {
   list.querySelectorAll("[data-pdf-delete]").forEach((button) =>
     button.addEventListener("click", () => deleteFailedPdf(button.dataset.pdfDelete, button)),
   );
-  list.querySelectorAll("[data-pdf-rebuild]").forEach((button) =>
-    button.addEventListener("click", () => startPdfRebuild(button.dataset.pdfRebuild, button)),
+  const updateAppendButton = () => {
+    const button = el("pdfAppendBtn");
+    if (!button) return;
+    const count = list.querySelectorAll("[data-pdf-append-document]:checked").length;
+    button.disabled = !count || count > 8 || !enabled || pdfActionPending;
+    button.textContent = count ? `联合生成并追加新章节（${count} 份 PDF）` : "选择多份 PDF 后联合追加章节";
+  };
+  list.querySelectorAll("[data-pdf-append-document]").forEach((input) =>
+    input.addEventListener("change", () => {
+      if (input.checked) selected.add(input.dataset.pdfAppendDocument);
+      else selected.delete(input.dataset.pdfAppendDocument);
+      updateAppendButton();
+    }),
   );
+  updateAppendButton();
   jobList.querySelectorAll("[data-pdf-open-course]").forEach((button) =>
     button.addEventListener("click", () => openRebuiltCourse(button.dataset.pdfOpenCourse)),
   );
@@ -1408,8 +1662,8 @@ function renderPdfWorkflow(docs, jobs) {
     else if (docs.some((doc) => doc.status === "failed"))
       live.textContent = "有 PDF 处理失败，请在上传失败文档中查看原因，确认后再重试。";
     else if (docs.some((doc) => doc.status === "ready"))
-      live.textContent = "PDF 已就绪，可创建课程新版本；原课程不会被覆盖。";
-    else live.textContent = "尚无待处理 PDF，可选择教材上传。";
+      live.textContent = "PDF 已就绪，可多选联合追加新章节；原课程内容保留。";
+    else live.textContent = "尚无待处理 PDF，可一次选择多份教材上传。";
   }
   lucide.createIcons();
 }
@@ -1443,14 +1697,21 @@ async function pollPdfWorkflow() {
       ? state.jobs.find((job) => job.id === pendingPdfJob.id)
       : null;
     if (pending?.status === "completed" && pending.resultCourse) {
+      const appended = pending.kind === "append";
       pendingPdfJob = null;
+      if (appended && activeCourse?.id === courseId) {
+        activeCourse = await request(`/courses/${courseId}`);
+        renderCourseOutline();
+        syncView();
+      }
       await refreshCourseList();
       if (courseId !== pdfModalCourseId) return;
-      showToast("PDF 课程新版本已保存，可点击打开新课程版本；原课程未修改");
+      showToast(appended ? "多份 PDF 已联合生成新章节并追加到原课程；已有内容未修改" : "PDF 课程新版本已保存，可点击打开新课程版本；原课程未修改");
     }
     if (pending?.status === "failed") {
+      const appended = pending.kind === "append";
       pendingPdfJob = null;
-      showToast("PDF 重建已停止，原课程未修改");
+      showToast(appended ? "追加章节未保存，原课程内容未修改" : "PDF 重建已停止，原课程未修改");
     }
     if (pdfWorkflowActive(state.docs, state.jobs) || pending) schedulePdfPoll();
   } catch (e) {
@@ -1785,19 +2046,17 @@ async function openMaterials(legacy = false) {
         (enabled ? "已配置" : "未配置") +
         '</span></div><p id="pdfConfigNotice" class="text-xs leading-6 text-slate-600 mt-2">' +
         notice +
-        '</p><label for="pdfFile" class="block text-xs font-semibold mt-4 mb-2">选择 PDF 教材（最大 ' +
+        '</p><label for="pdfFile" class="block text-xs font-semibold mt-4 mb-2">同时选择多份 PDF（每份最大 ' +
         maxMb +
-        ' MB，原始文件流式上传，不转 Base64）</label><input id="pdfFile" type="file" accept="application/pdf,.pdf" class="text-xs w-full min-h-11" ' +
+        ' MB，逐份流式上传，不转 Base64）</label><input id="pdfFile" type="file" accept="application/pdf,.pdf" multiple class="text-xs w-full min-h-11" ' +
         (enabled ? "" : "disabled") +
         '><label class="flex items-start gap-2 text-xs leading-5 text-slate-700 mt-3 cursor-pointer"><input id="pdfConsent" type="checkbox" class="mt-1 w-4 h-4" ' +
         (enabled ? "" : "disabled") +
-        '><span>我明确同意将此 PDF 发送至阿里云百炼进行解析、建立独立知识库索引并用于检索；文件名和课程内容将离开本机，云端资料需按自己的保留策略另行管理。</span></label><div class="flex flex-wrap items-center gap-3 mt-3"><button id="pdfUploadBtn" type="button" onclick="uploadPdfTextbook(this)" class="pdf-action pdf-upload-primary px-4 rounded-xl text-white text-xs font-semibold" ' +
+        '><span>我明确同意将所选 PDF 发送至阿里云百炼进行解析、建立课程共享知识库索引并用于检索；文件名和课程内容将离开本机，云端资料需按自己的保留策略另行管理。</span></label><div class="flex flex-wrap items-center gap-3 mt-3"><button id="pdfUploadBtn" type="button" onclick="uploadPdfTextbook(this)" class="pdf-action pdf-upload-primary px-4 rounded-xl text-white text-xs font-semibold" ' +
         (enabled ? "" : "disabled") +
-        '>上传并开始索引</button><span id="pdfLiveStatus" role="status" aria-live="polite" class="text-xs text-slate-500">索引期间可关闭弹窗，稍后回到本课程查看。</span></div><label for="pdfCourseTitle" class="block text-xs font-semibold mt-5 mb-2">新课程版本标题</label><input id="pdfCourseTitle" type="text" class="w-full min-h-11 border border-slate-300 rounded-xl px-3 text-sm" value="' +
-        escapeHTML(activeCourse.title + " · PDF 版") +
-        '" ' +
+        '>逐份上传并开始索引</button><span id="pdfLiveStatus" role="status" aria-live="polite" class="text-xs text-slate-500">索引期间可关闭弹窗，稍后回到本课程查看。</span></div><label for="pdfChapterTitle" class="block text-xs font-semibold mt-5 mb-2">联合生成的新章节标题</label><input id="pdfChapterTitle" type="text" maxlength="160" class="w-full min-h-11 border border-slate-300 rounded-xl px-3 text-sm" value="PDF 补充章节" ' +
         (enabled ? "" : "disabled") +
-        '><div id="pdfDocumentList" class="mt-3"></div><div id="pdfJobList"></div></section>',
+        '><p class="text-xs leading-6 text-slate-600 mt-2">勾选下方多份已就绪 PDF 后联合生成一个全新章节，追加到原课程；不会合并旧目录或改写已有知识点。</p><div id="pdfDocumentList" class="mt-3"></div><button id="pdfAppendBtn" type="button" onclick="startPdfAppend(this)" class="pdf-action pdf-rebuild-primary mt-3" disabled>选择多份 PDF 后联合追加章节</button><div id="pdfJobList"></div></section>',
     );
     pdfModalCourseId = courseId;
     renderPdfWorkflow(pdfDocs, pdfJobs);
@@ -1810,37 +2069,56 @@ async function openMaterials(legacy = false) {
 }
 async function uploadPdfTextbook(btn) {
   if (pdfActionPending) return;
-  const file = el("pdfFile").files[0];
-  if (!file) return showToast("请先选择 PDF 教材");
+  const files = [...(el("pdfFile").files || [])];
+  if (!files.length) return showToast("请先选择一份或多份 PDF 教材");
   if (!el("pdfConsent").checked)
     return showToast("上传第三方服务前，请勾选明确同意");
-  if (!/\.pdf$/i.test(file.name)) return showToast("PDF 教材模式只接受 .pdf 文件");
   const maxBytes = Number(serverMode?.pdfMaxBytes) || 100e6;
-  if (file.size > maxBytes)
-    return showToast("PDF 超过 " + Math.round(maxBytes / 1e6) + " MB 限制");
   pdfActionPending = true;
   btn.disabled = true;
-  btn.textContent = "正在上传…";
-  el("pdfLiveStatus").textContent = "正在流式上传 PDF，请勿重复提交。";
+  el("pdfFile").value = "";
+  el("pdfConsent").checked = false;
+  let succeeded = 0;
+  const failures = [];
+  const serverMessages = [];
+  let pollScheduled = false;
   try {
-    const response = await fetch("/api" + endpoint("pdf-documents"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/pdf",
-        "X-File-Name": encodeURIComponent(file.name),
-        "X-PDF-Consent": "aliyun-bailian-knowledge-base-v1",
-      },
-      body: file,
-    });
-    const result = await response.json();
-    if (!response.ok) throw Error(result.error || "PDF 上传失败");
-    el("pdfFile").value = "";
-    el("pdfConsent").checked = false;
-    const message = result.message || "PDF 已接收，阿里云百炼正在解析并建立索引";
+    for (const [index, file] of files.entries()) {
+      btn.textContent = `正在上传 ${index + 1}/${files.length}…`;
+      if (el("pdfLiveStatus")) el("pdfLiveStatus").textContent = `正在上传：${file.name}`;
+      try {
+        if (!/\.pdf$/i.test(file.name)) throw Error("只接受 .pdf 文件");
+        if (file.size > maxBytes) throw Error("PDF 超过 " + Math.round(maxBytes / 1e6) + " MB 限制");
+        const response = await fetch("/api" + endpoint("pdf-documents"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/pdf",
+            "X-File-Name": encodeURIComponent(file.name),
+            "X-PDF-Consent": "aliyun-bailian-knowledge-base-v1",
+          },
+          body: file,
+        });
+        const result = await response.json();
+        if (!response.ok) throw Error(result.error || "PDF 上传失败");
+        if (!result.duplicate) succeeded++;
+        if (result.message) serverMessages.push(files.length === 1 ? result.message : `${file.name}：${result.message}`);
+      } catch (e) {
+        failures.push(`${file.name}：${e.message}`);
+      }
+      const state = await refreshPdfView();
+      if (!pollScheduled && state && pdfWorkflowActive(state.docs, state.jobs)) {
+        schedulePdfPoll(300);
+        pollScheduled = true;
+      }
+    }
+    const details = [...serverMessages, ...failures];
+    const message = details.length
+      ? files.length === 1 && !failures.length
+        ? details[0]
+        : `本次 ${succeeded}/${files.length} 份新接收；${details.join("；")}`
+      : `${succeeded} 份 PDF 已接收，阿里云百炼正在逐份解析并建立共享索引`;
     showToast(message);
-    el("pdfLiveStatus").textContent = message;
-    const state = await refreshPdfView();
-    if (state && pdfWorkflowActive(state.docs, state.jobs)) schedulePdfPoll(300);
+    if (el("pdfLiveStatus")) el("pdfLiveStatus").textContent = message;
   } catch (e) {
     error(e);
     if (el("pdfLiveStatus")) el("pdfLiveStatus").textContent = e.message;
@@ -1848,8 +2126,10 @@ async function uploadPdfTextbook(btn) {
     pdfActionPending = false;
     if (btn.isConnected) {
       btn.disabled = false;
-      btn.textContent = "上传并开始索引";
+      btn.textContent = "逐份上传并开始索引";
     }
+    const state = await refreshPdfView();
+    if (!pollScheduled && state && pdfWorkflowActive(state.docs, state.jobs)) schedulePdfPoll(300);
   }
 }
 async function deleteFailedPdf(documentId, btn) {
@@ -1887,9 +2167,32 @@ async function retryPdfIndex(documentId, btn) {
     if (btn.isConnected) btn.disabled = false;
   }
 }
+async function startPdfAppend(btn) {
+  if (pdfActionPending) return;
+  const documentIds = [...document.querySelectorAll("[data-pdf-append-document]:checked")].map((node) => node.dataset.pdfAppendDocument);
+  if (!documentIds.length) return showToast("请至少选择一份已就绪 PDF");
+  if (documentIds.length > 8) return showToast("一次联合追加最多选择 8 份 PDF");
+  const title = el("pdfChapterTitle").value.trim();
+  if (!title) return showToast("请填写新章节标题");
+  pdfActionPending = true;
+  btn.disabled = true;
+  try {
+    const job = await request(endpoint("pdf-append"), "POST", { documentIds, title, requestKey: crypto.randomUUID() });
+    pendingPdfJob = { id: job.id, courseId: activeCourse.id, kind: "append" };
+    showToast("联合追加任务已开始；只有完整生成并校验后才会保存新章节");
+    const state = await refreshPdfView();
+    if (state) schedulePdfPoll(300);
+  } catch (e) {
+    error(e);
+  } finally {
+    pdfActionPending = false;
+    if (btn.isConnected) btn.disabled = false;
+  }
+}
+
 async function startPdfRebuild(documentId, btn) {
   if (pdfActionPending) return;
-  const title = el("pdfCourseTitle").value.trim();
+  const title = (el("pdfCourseTitle")?.value || activeCourse.title + " · PDF 版").trim();
   if (!title) return showToast("请填写新课程版本标题");
   pdfActionPending = true;
   btn.disabled = true;

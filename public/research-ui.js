@@ -29,7 +29,7 @@ function focusResearchQuestion() {
 function visibleResearchContext() {
   const step = appState.steps?.[Math.max(0, appState.renderedStepCount - 1)];
   if (!step) return "";
-  return [step.title, step.narrative, step.speech, step.calloutText].filter(Boolean).join("\n").slice(0, 7000);
+  return [step.title, step.narrative, step.trailingNarrative, step.speech, step.calloutText].filter(Boolean).join("\n").slice(0, 7000);
 }
 
 async function startGuidedResearch(action) {
@@ -59,6 +59,8 @@ function researchOperationText(operation) {
     search: "网页搜索",
     open: "打开网页",
     exclude: "排除来源",
+    compose: "回答证据编组",
+    visual: "课件视觉理解",
   };
   const main = operation.query || operation.detail || operation.title || "";
   const count = Number.isInteger(operation.count) ? ` · ${operation.count} 项` : "";
@@ -68,7 +70,18 @@ function researchOperationText(operation) {
 
 function researchEvidenceHtml(evidence) {
   const external = safeExternalUrl(evidence.url);
-  return `<div class="research-evidence-snippet"><strong>${escapeHTML(evidence.id)} · ${escapeHTML(researchKindLabels[evidence.kind] || "资料")} · ${escapeHTML(evidence.title)}</strong><br><span>${escapeHTML(evidence.location || "位置未标注")} · ${evidence.verification === "full-text" ? "已读取正文/原文" : "仅搜索摘要"}${evidence.status === "pending" ? " · 待采用" : ""}</span><p class="mt-2 whitespace-pre-wrap">${escapeHTML(evidence.text)}</p>${external ? `<a href="${escapeHTML(external)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-11">访问原始网页</a>` : ""}</div>`;
+  return `<div class="research-evidence-snippet"><strong>${escapeHTML(evidence.id)} · ${escapeHTML(researchKindLabels[evidence.kind] || "资料")} · ${escapeHTML(evidence.title)}</strong><br><span>${escapeHTML(evidence.location || "位置未标注")} · ${evidence.verification === "full-text" ? "已读取正文/原文" : "仅搜索摘要"}${evidence.status === "pending" ? " · 待采用" : ""}</span><p class="mt-2 whitespace-pre-wrap">${escapeHTML(evidence.text || evidence.visualContext || "图片切片；视觉分析见下方原图与说明")}</p>${external ? `<a href="${escapeHTML(external)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-11">访问原始网页</a>` : ""}</div>`;
+}
+
+function researchWebStatus(research) {
+  const freshCount = Number(research.freshWebEvidenceCount) || 0;
+  if (research.webEvidenceIncluded === true)
+    return freshCount ? `回答已纳入 ${freshCount} 项本次网页证据` : "回答已纳入网页证据";
+  if (research.webSearchAttempted || research.searchExecuted)
+    return "已尝试联网，但未获得可纳入回答的网页证据";
+  if (research.webEvidenceIncluded === false) return "本次未联网";
+  // Backward-compatible label for sessions saved before evidence inclusion was tracked.
+  return research.usedWeb ? "已执行联网检索" : "本次未联网";
 }
 
 function renderResearchDetails(bubbleId, session) {
@@ -76,6 +89,10 @@ function renderResearchDetails(bubbleId, session) {
   const body = bubble?.querySelector(".msg-body");
   if (!body) return;
   bubble.querySelector(".research-detail")?.remove();
+  body.querySelector(".research-visual")?.remove();
+  const integratedNarration = session.visualNarrative || session.visualFigure?.integratedNarration || "";
+  if (integratedNarration && session.visualFigure)
+    renderNarrativeWithFigure(body, integratedNarration, session.visualFigure);
   const detail = document.createElement("div");
   detail.className = "research-detail";
   const byId = new Map(session.evidence.map((item) => [item.id, item]));
@@ -88,7 +105,13 @@ function renderResearchDetails(bubbleId, session) {
   const gaps = session.research.gaps.length
     ? `<div class="research-log"><p class="font-semibold text-amber-800 mt-3">仍未查清 / 检索警示</p>${session.research.gaps.map((gap) => `<p class="research-operation">${escapeHTML(gap)}</p>`).join("")}</div>`
     : "";
-  detail.innerHTML = `<p class="research-answer-meta">${escapeHTML(researchScopeLabels[session.scope])} · ${session.research.usedWeb ? "已执行联网补充" : "本次未联网"} · ${session.evidence.length} 项证据${pending ? ` · ${pending} 项待采用` : ""}</p>${claims}<details class="research-log"><summary>查看实际调研记录（${session.research.operations.length} 步）</summary>${operations}</details>${gaps}${pending ? '<button type="button" class="evidence-review-action mt-3 bg-indigo-50 text-indigo-700 hover:bg-indigo-100" data-open-evidence-center>审核待采用证据</button>' : ""}`;
+  detail.innerHTML = `<p class="research-answer-meta">${escapeHTML(researchScopeLabels[session.scope])} · ${escapeHTML(researchWebStatus(session.research))} · ${session.evidence.length} 项证据${pending ? ` · ${pending} 项待采用` : ""}</p>${claims}<details class="research-log"><summary>查看实际调研记录（${session.research.operations.length} 步）</summary>${operations}</details>${gaps}${pending ? '<button type="button" class="evidence-review-action mt-3 bg-indigo-50 text-indigo-700 hover:bg-indigo-100" data-open-evidence-center>审核待采用证据</button>' : ""}`;
+  if (session.visualFigure && !integratedNarration) {
+    const visual = document.createElement("div");
+    visual.className = "research-visual mt-3";
+    visual.innerHTML = pdfFigureHtml(session.visualFigure, true);
+    body.appendChild(visual);
+  }
   body.appendChild(detail);
   detail.querySelector("[data-open-evidence-center]")?.addEventListener("click", openEvidenceCenter);
   lucide.createIcons();
@@ -143,6 +166,7 @@ handleInterruptSubmit = async function (event) {
       if (isCurrentView(target)) {
         updateChatMessage(bubble, session.answer);
         renderResearchDetails(bubble, session);
+        if (session.visualFigure) insertPdfFigureAdaptBoard(session.question, session.visualFigure);
         if (appState.ttsEnabled) speakText(session.answer);
         syncView();
       }
@@ -317,7 +341,8 @@ async function createCourseWithConfirmedPlan() {
   const plan = { objective: el("researchPlanObjective").value.trim(), steps };
   if (!plan.objective) return showToast("请填写学习目标");
   const title = researchUiState.title;
-  const key = `course:${title}:${JSON.stringify(plan)}`;
+  const draftId = homeCoursewareDraftId || "";
+  const key = `course:${title}:${draftId}:${JSON.stringify(plan)}`;
   const target = captureView();
   el("workModal").close();
   return runFrontendTask({ key, label: `生成课程 · ${title}`, lock: "course-creation", target }, async task => {
@@ -327,7 +352,9 @@ async function createCourseWithConfirmedPlan() {
     renderCourseGeneration({ status: "running", step: 1, stage: "正在提交课程生成任务", detail: title });
     task.pollTimer = setTimeout(() => pollGenerationTask(task, progressId), 200);
     try {
-      const course = await request("/courses", "POST", { title, plan, progressId });
+      await ensureHomeCoursewareReady();
+      const course = await request("/courses", "POST", { title, plan, progressId, draftId: draftId || undefined });
+      resetHomeCourseware();
       task.resultCourseId = course.id;
       if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "completed", step: 5, stage: "课程已生成并保存", detail: "请在课程列表或任务状态中打开；不会自动切换当前页面。" });
       await refreshCourseList();

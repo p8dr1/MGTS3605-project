@@ -113,7 +113,7 @@ test("Mixed PDF/Canvas evidence remains distinct and chapter-scoped in generatio
 for (const change of ["binding", "sha256", "stale", "available", "chapter", "atomic"]) test(`Canvas ${change} change fails closed before append`, async (t) => {
   const f = await fixture(t);
   const before = f.get("course");
-  if (change === "atomic") f.db.exec("CREATE TRIGGER fail_completion BEFORE UPDATE ON pdf_jobs WHEN NEW.status='completed' BEGIN SELECT RAISE(ABORT,'local atomic error'); END");
+  if (change === "atomic") f.db.exec("CREATE TRIGGER fail_completion BEFORE UPDATE ON pdf_jobs WHEN NEW.status='saving' AND NEW.progress=92 BEGIN SELECT RAISE(ABORT,'local atomic error'); END");
   f.state.beforeModel = () => {
     if (change === "binding") f.versions[0].unitIds = ["b"];
     if (change === "sha256") f.versions[0].sha256 = "changed";
@@ -131,13 +131,17 @@ for (const change of ["binding", "sha256", "stale", "available", "chapter", "ato
 
 test("Canvas practice requires consent, retains version binding, and rechecks stale before saving", async (t) => {
   const f = await fixture(t);
-  const questions = Array.from({ length: 10 }, (_, i) => ({ type: i < 8 ? "choice" : "written", question: `问题${i}`, explanation: "依据定义推理", sourceIds: ["P1"], origin: "adapted", ...(i < 8 ? { options: ["一", "二", "三", "四"], answer: 0 } : { referenceAnswer: "参考答案", rubric: ["要点"] }) }));
-  const args = { course: f.get("course"), lessonId: "l", versionIds: ["v1"], retrieve: f.workflow.retrieveForPractice, get: f.get, save: f.save, event() {}, llm: async () => ({ questions }) };
+  const questions = Array.from({ length: 10 }, (_, i) => ({ type: i < 8 ? "choice" : "written", question: `问题${i}`, explanation: "依据定义推理", sourceIds: [], origin: "adapted", ...(i < 8 ? { options: ["一", "二", "三", "四"], answer: 0 } : { referenceAnswer: "参考答案", rubric: ["要点"] }) }));
+  const model = async (messages) => {
+    const input = JSON.parse(messages[1].content);
+    return { questions: questions.map((question) => ({ ...question, sourceIds: [input.sources[0].id] })) };
+  };
+  const args = { course: f.get("course"), lessonId: "l", versionIds: ["v1"], retrieve: f.workflow.retrieveForPractice, get: f.get, save: f.save, event() {}, llm: model };
   await assert.rejects(generatePractice(args), /consentCanvas/); assert.equal(f.reads.length, 0);
   const result = await generatePractice({ ...args, consentCanvas: true });
   assert.deepEqual(result.versionIds, ["v1"]); assert.deepEqual(result.documentIds, []); assert.equal(result.unitId, "a");
   const old = structuredClone(result);
-  await assert.rejects(generatePractice({ ...args, course: f.get("course"), consentCanvas: true, llm: async () => { f.versions[0].stale = true; return { questions }; } }), /已变更/);
+  await assert.rejects(generatePractice({ ...args, course: f.get("course"), consentCanvas: true, llm: async (messages) => { f.versions[0].stale = true; return model(messages); } }), /已变更/);
   assert.deepEqual(f.get("course").units[0].lessons[0].practice, old);
 });
 

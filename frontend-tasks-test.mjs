@@ -120,7 +120,9 @@ test('revisited course merges only research session, not stale full course state
   assert.equal(h.run('activeCourse.notes.l1'),'new note');assert.equal(h.replies.length,0);
 });
 test('lesson regeneration and practice generation exclude each other but not unrelated targets',async()=>{
-  const h=harness();h.context.btn={disabled:false,isConnected:true};h.nodes.get('practiceDocument').value='doc';
+  const h=harness();h.context.btn={disabled:false,isConnected:true};
+  h.context.document.querySelectorAll=(selector)=>selector==='[data-practice-document]:checked'?[{value:'doc'}]:[];
+  h.run(`serverMode={mode:'live',pdfTextbook:'enabled'}`);
   const p=h.run('generateLessonPractice(btn)');await flush();
   const r=await h.run('regenerateUnit()');assert.equal(r,null);
   assert.equal(h.calls.length,1);

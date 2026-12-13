@@ -41,7 +41,7 @@ async function fixture(t, options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "chapter-pdf-local-"));
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE courses(id TEXT PRIMARY KEY,body TEXT,created TEXT)");
-  const calls = [], modelCalls = [], events = [];
+  const calls = [], modelCalls = [], events = [], visualCalls = [];
   const state = { nodes: null, beforeModel: null, invalidModel: null, failSave: false };
   const save = (value) => {
     if (state.failSave) throw new Error("模拟保存失败");
@@ -99,12 +99,14 @@ async function fixture(t, options = {}) {
         lessons: [{ title: "旧版讲次", slides: [{ title: "定义", bullets: ["依据原文"] }], quiz: [] }],
       })),
     };
-    return { lessons: [{ title: "新增知识点", slides: [{ title: "定义", bullets: ["依据原文"], narration: "讲解", formula: "" }],
+    const generatedTitle = input.章节?.existingLessonTitles?.includes("新增知识点") ? "新增知识点（后续应用）" : "新增知识点";
+    return { lessons: [{ title: generatedTitle, slides: [{ title: "定义", bullets: ["依据原文"], narration: "讲解", formula: "" }],
       quiz: [{ question: "问题", options: ["是", "否"], answer: 0, explanation: "原文解释" }],
       sourceIds: input.原文证据.map((source) => source.id) }] };
   };
   const workflow = createPdfWorkflow({ db, data: directory, config: { key: "local-model", model: "local-model" },
-    llm, validate, save, get, event: (...args) => events.push(args), schemas: "本地旧结构" });
+    llm, validate, save, get, event: (...args) => events.push(args), schemas: "本地旧结构",
+    ...(options.enrichCourse ? { enrichCourse: async (...args) => { visualCalls.push(args); return options.enrichCourse(...args); } } : {}) });
   const addDocument = (id, owner = "current", extra = {}) => {
     const row = { id, course: owner, name: `${id}.pdf`, bytes: PDF.length,
       sha256: createHash("sha256").update(PDF).digest("hex"), md5: createHash("md5").update(PDF).digest("hex"),
@@ -122,7 +124,7 @@ async function fixture(t, options = {}) {
     await rm(directory, { recursive: true, force: true });
   });
   if (options.seed !== false) save(course());
-  return { db, directory, workflow, save, get, calls, modelCalls, state, addDocument, bind, events };
+  return { db, directory, workflow, save, get, calls, modelCalls, state, addDocument, bind, events, visualCalls };
 }
 
 async function waitJob(f, id) {
@@ -238,13 +240,13 @@ test("joint chapter generation appends only, preserves concurrent records and na
   assert.deepEqual(saved.research.sources[0], before.research.sources[0]);
   const added = saved.research.sources.slice(1);
   assert.equal(added.length, 2); // identical chunk IDs from different documents must not collapse.
-  assert.ok(added.every((source) => source.id.startsWith(`PC-${job.id}-`) && source.unitId === "a" && source.unitIndex === 0 && source.jobId === job.id));
+  assert.ok(added.every((source) => source.id.startsWith(`MC-${job.id}-`) && source.unitId === "a" && source.unitIndex === 0 && source.jobId === job.id));
   assert.deepEqual(new Set(added.map((item) => item.documentId)), new Set(["one", "two"]));
   assert.deepEqual(lesson.sourceIds, added.map((source) => source.id));
   assert.deepEqual(saved.units[0].sourceIds, ["P1", ...lesson.sourceIds]);
   assert.deepEqual(completed.result.lessonIds, [lesson.id]);
   assert.equal(f.db.prepare("SELECT COUNT(*) n FROM courses").get().n, 1);
-  assert.equal(f.calls.filter((call) => call.path.endsWith("/index/retrieve")).length, 2);
+  assert.equal(f.calls.filter((call) => call.path.endsWith("/index/retrieve")).length, 4, "每份 PDF 都有独立文字与视觉检索");
   assert.equal(f.modelCalls.length, 1);
   f.state.beforeModel = null;
   const again = f.workflow.generateChapter(saved, "a", { documentIds: ["one"], requestKey: "second" });
@@ -285,13 +287,13 @@ for (const change of ["binding", "chapter", "source", "save"]) test(`chapter ${c
   assert.equal(f.get("current").units.flatMap((unit) => unit.lessons).some((lesson) => lesson.title === "新增知识点"), false);
 });
 
-test("course append and job completion roll back together if completion write fails", async (t) => {
+test("course append and durable saving state roll back together if their transaction write fails", async (t) => {
   const f = await fixture(t);
   f.addDocument("one"); f.bind("a", ["one"]);
   const before = f.get("current");
   f.db.exec(`CREATE TRIGGER fail_completion BEFORE UPDATE ON pdf_jobs
-    WHEN NEW.kind='chapter' AND NEW.status='completed'
-    BEGIN SELECT RAISE(ABORT,'local completion failure'); END`);
+    WHEN NEW.kind='chapter' AND NEW.status='saving' AND NEW.progress=92
+    BEGIN SELECT RAISE(ABORT,'local saving-state failure'); END`);
   const job = f.workflow.generateChapter(before, "a", { documentIds: ["one"], requestKey: "atomic" });
   assert.equal((await waitJob(f, job.id)).status, "failed");
   assert.deepEqual(f.get("current"), before);
@@ -334,6 +336,22 @@ for (const scenario of ["foreign-citation", "empty-evidence", "large-node", "tot
   assert.match(failed.error, scenario === "foreign-citation" ? /sourceIds/ : scenario === "empty-evidence" ? /原文/ : /预算/);
   assert.deepEqual(f.get("current"), before);
   if (scenario !== "foreign-citation") assert.equal(f.modelCalls.length, 0);
+});
+
+test("chapter generation rejects duplicate lesson titles instead of accepting relabelled repetition", async (t) => {
+  const f = await fixture(t);
+  f.addDocument("one"); f.bind("a", ["one"]);
+  f.state.invalidModel = (input) => ({ lessons: ["重复知识点", " 重复知识点 "].map((title) => ({
+    title,
+    slides: [{ title: "定义", bullets: ["依据原文"], narration: "同一内容的重复讲解" }],
+    quiz: [{ question: "问题", options: ["是", "否"], answer: 0, explanation: "解析" }],
+    sourceIds: input.原文证据.map((source) => source.id),
+  })) });
+  const job = f.workflow.generateChapter(f.get("current"), "a", { documentIds: ["one"], requestKey: "duplicate-titles" });
+  const failed = await waitJob(f, job.id);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /不得在同一章内完全重复/);
+  assert.equal(f.get("current").units[0].lessons.length, 1);
 });
 
 test("practice arrays and learning are chapter scoped and preserve document+chunk identity", async (t) => {
@@ -398,4 +416,119 @@ test("legacy pdf-rebuild still produces a separate course version using local mo
   assert.equal(f.get(completed.resultCourse).title, "旧模式另存");
   assert.deepEqual(f.get("current"), before);
   assert.equal(f.modelCalls.length, 2);
+});
+
+
+test("manual chapter generation runs automatic visual enrichment after saving lessons", async (t) => {
+  const f = await fixture(t, { enrichCourse: async () => ({ inserted: 0, reconciled: 0, warnings: [] }) });
+  f.addDocument("one"); f.bind("a", ["one"]);
+  const job = f.workflow.generateChapter(f.get("current"), "a", { documentIds: ["one"], requestKey: "auto-visual" });
+  const completed = await waitJob(f, job.id);
+  assert.equal(completed.status, "completed", completed.error);
+  assert.equal(f.visualCalls.length, 1);
+  assert.equal(f.visualCalls[0][0], "current");
+  assert.equal(completed.result.visual.inserted, 0);
+  assert.equal(f.get("current").units[0].lessons.length, 2);
+});
+
+test("manual chapter visual failure degrades without rolling back saved text lessons", async (t) => {
+  const f = await fixture(t, { enrichCourse: async () => { throw new Error("local vision unavailable"); } });
+  f.addDocument("one"); f.bind("a", ["one"]);
+  const job = f.workflow.generateChapter(f.get("current"), "a", { documentIds: ["one"], requestKey: "visual-degraded" });
+  const completed = await waitJob(f, job.id);
+  assert.equal(completed.status, "completed", completed.error);
+  assert.equal(completed.result.visual.degraded, true);
+  assert.equal(f.get("current").units[0].lessons.length, 2);
+  assert.match(completed.stage, /降级/);
+});
+
+test("manual chapter rejects prose citations that omit one selected PDF", async (t) => {
+  const f = await fixture(t);
+  f.addDocument("one"); f.addDocument("two"); f.bind("a", ["one", "two"]);
+  f.state.invalidModel = (input) => ({ lessons: [{ title: "只用第一份", slides: [{ title: "定义", bullets: ["依据原文"], narration: "讲解" }],
+    quiz: [{ question: "问题", options: ["是", "否"], answer: 0, explanation: "解析" }],
+    sourceIds: [input.原文证据.find((source) => source.documentId === "one").id] }] });
+  const before = f.get("current");
+  const job = f.workflow.generateChapter(before, "a", { documentIds: ["one", "two"], requestKey: "coverage-required" });
+  const failed = await waitJob(f, job.id);
+  assert.equal(failed.status, "failed");
+  assert.match(failed.error, /全部所选资料/);
+  assert.deepEqual(f.get("current"), before);
+});
+
+test("manual chapter keeps image evidence in the unit pool without binding every image to every lesson", async (t) => {
+  const f = await fixture(t, { enrichCourse: async () => ({ inserted: 0, warnings: [] }) });
+  f.addDocument("one"); f.bind("a", ["one"]);
+  f.state.nodes = (_indexId, query) => [
+    { Text: "本讲定义、条件与例题完整段落。", Score: 0.9, Metadata: { _id: "text-chunk", pageNumber: 3 } },
+    ...(query.includes("同时检索") ? [{ Text: "", Score: 0.8, Metadata: { _id: "image-chunk", pageNumber: 3, image_url: "https://images.example.test/chapter.png" } }] : []),
+  ];
+  const job = f.workflow.generateChapter(f.get("current"), "a", { documentIds: ["one"], requestKey: "image-evidence" });
+  const completed = await waitJob(f, job.id);
+  assert.equal(completed.status, "completed", completed.error);
+  const saved = f.get("current");
+  const image = saved.research.sources.find((source) => source.imageUrls?.length);
+  assert.ok(image);
+  assert.equal(image.imageBinding, "bailian.metadata.image_url");
+  assert.equal(image.unitId, "a");
+  assert.equal(image.unitIndex, 0);
+  assert.ok(image.id.startsWith("MC-"));
+  assert.ok(image.visualContext.includes("完整段落"));
+  assert.equal(image.unitIndex, 0, "视觉链路仍可通过章级证据池发现该图片");
+  assert.equal(saved.units[0].sourceIds.includes(image.id), false, "图片不再无差别写入章的文字引用列表");
+  const added = saved.units[0].lessons.at(-1);
+  assert.equal(added.sourceIds.includes(image.id), false, "未用于写作的图片不得伪装成每个知识点的文字引用");
+  assert.equal(added.visualEvidenceJobId, job.id);
+  assert.deepEqual(f.visualCalls[0][2], { lessonIds: completed.result.lessonIds });
+  const writerInput = JSON.parse(f.modelCalls.at(-1)[1].content);
+  const writerInstruction = f.modelCalls.at(-1)[0].content;
+  assert.match(writerInstruction, /MECE/);
+  assert.match(writerInstruction, /唯一、可区分的中心问题/);
+  assert.match(writerInstruction, /不得只是更换标题而重复/);
+  assert.match(writerInstruction, /可以共享部分证据/);
+  assert.equal(writerInput.原文证据.some((source) => source.chunkId === "image-chunk"), false);
+  assert.doesNotMatch(JSON.stringify(writerInput.原文证据), /chapter\.png/);
+});
+
+
+test("legacy course jointly appends multiple PDFs as a new chapter without chapter-mode migration", async (t) => {
+  const f = await fixture(t, { enrichCourse: async () => ({ inserted: 0, warnings: [] }) });
+  const legacy = f.get("current");
+  delete legacy.structureVersion;
+  f.save(legacy);
+  f.addDocument("one"); f.addDocument("two");
+  const before = f.get("current");
+  const job = f.workflow.appendChapter(before, { documentIds: ["two", "one"], title: "联合补充章", requestKey: "legacy-append" });
+  assert.equal(job.kind, "append");
+  assert.deepEqual(job.documentIds, ["one", "two"]);
+  assert.equal(f.workflow.appendChapter(before, { documentIds: ["one", "two"], title: "联合补充章", requestKey: "legacy-append" }).id, job.id);
+  const completed = await waitJob(f, job.id);
+  assert.equal(completed.status, "completed", completed.error);
+  const saved = f.get("current");
+  assert.equal(saved.structureVersion, undefined);
+  assert.equal(saved.units.length, before.units.length + 1);
+  assert.deepEqual(saved.units.slice(0, before.units.length), before.units);
+  assert.deepEqual(saved.notes, before.notes);
+  assert.deepEqual(saved.study, before.study);
+  const added = saved.units.at(-1);
+  assert.equal(added.id, job.unitId);
+  assert.equal(added.title, "联合补充章");
+  assert.equal(added.lessons.length, 1);
+  assert.equal(added.lessons[0].visualEvidenceJobId, job.id);
+  assert.equal(new Set(added.lessons[0].sourceIds.map((id) => saved.research.sources.find((source) => source.id === id)?.documentId)).size, 2);
+  assert.ok(saved.research.sources.filter((source) => source.jobId === job.id).every((source) => source.unitIndex === before.units.length));
+  assert.equal(f.visualCalls.length, 1);
+  assert.deepEqual(f.visualCalls[0][2], { lessonIds: completed.result.lessonIds });
+  assert.equal(f.calls.filter((call) => call.path.endsWith("/index/retrieve")).length, 4);
+});
+
+test("legacy append validates title and ready PDFs before creating a billable job", async (t) => {
+  const f = await fixture(t);
+  const legacy = f.get("current"); delete legacy.structureVersion; f.save(legacy);
+  f.addDocument("ready"); f.addDocument("failed", "current", { status: "failed" });
+  assert.throws(() => f.workflow.appendChapter(legacy, { documentIds: ["ready"], title: "", requestKey: "bad-title" }), status(400));
+  assert.throws(() => f.workflow.appendChapter(legacy, { documentIds: ["failed"], title: "新章", requestKey: "not-ready" }), status(409));
+  assert.throws(() => f.workflow.appendChapter(legacy, { documentIds: ["ready"], title: "新章", requestKey: " " }), status(400));
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM pdf_jobs WHERE kind='append'").get().n, 0);
+  assert.equal(f.modelCalls.length, 0);
 });

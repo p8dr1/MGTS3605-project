@@ -33,7 +33,7 @@ export async function callModel(config, messages, json = false, model = config.m
   let value;
   try {
     if (protocol === "anthropic-messages") {
-      const client = new Anthropic({ apiKey: config.key, baseURL: endpoint.slice(0, -"/v1/messages".length), defaultHeaders: { "x-api-key": config.key, Authorization: null, "anthropic-version": "2023-06-01" }, maxRetries: 0, timeout: 120000, fetch: safeFetch });
+      const client = new Anthropic({ apiKey: config.key, baseURL: endpoint.slice(0, -"/v1/messages".length), defaultHeaders: { "x-api-key": config.key, Authorization: null, "anthropic-version": "2023-06-01" }, maxRetries: 0, timeout: Math.max(30000, Number(process.env.LLM_TIMEOUT_MS) || 600000), fetch: safeFetch });
       value = await client.messages.create({
         model, max_tokens: 16000,
         system: input.filter((m) => m.role === "system").map((m) => m.content).join("\n\n"),
@@ -47,13 +47,18 @@ export async function callModel(config, messages, json = false, model = config.m
     const request = protocol === "responses"
       ? { model, instructions: input.filter((m) => m.role === "system").map((m) => m.content).join("\n\n"), input: input.filter((m) => m.role !== "system"), max_output_tokens: 16000, ...(json ? { text: { format: { type: "json_object" } } } : {}) }
       : { model, messages: input, temperature: 0.4, ...(json ? { response_format: { type: "json_object" } } : {}) };
-    const response = await safeFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.key}` }, body: JSON.stringify(request), signal: AbortSignal.timeout(120000) });
+    const response = await safeFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.key}` }, body: JSON.stringify(request), signal: AbortSignal.timeout(Math.max(30000, Number(process.env.LLM_TIMEOUT_MS) || 600000)) });
     if (!response.ok) throw Object.assign(new Error("http"), { status: response.status });
     value = await response.json();
   } catch (error) {
     if (error instanceof Anthropic.APIError || Number.isInteger(error.status)) throw new Error(`模型服务（${protocol}）返回 HTTP ${error.status || "未知"}，请检查地址、协议、模型和额度`);
     if (error.message === "incomplete") throw new Error(`模型服务（${protocol}）拒绝回答、输出被截断或请求了不支持的工具，未保存结果`);
-    throw new Error(`模型服务（${protocol}）连接失败或响应无效，请检查地址、协议及网络；不会自动重试`);
+    const names = new Set(["TimeoutError", "AbortError"]);
+    const codes = new Set(["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET"]);
+    let retryable = false;
+    for (let current = error, depth = 0; current && depth < 4; current = current.cause, depth++)
+      if (names.has(current.name) || codes.has(current.code)) { retryable = true; break; }
+    throw Object.assign(new Error(`模型服务（${protocol}）连接失败或响应无效，请检查地址、协议及网络`), { retryable });
   }
   if (protocol === "responses") {
     if (value.error || value.status !== "completed" || !Array.isArray(value.output)) throw new Error("模型 Responses 请求未完成或输出被截断，未保存结果");

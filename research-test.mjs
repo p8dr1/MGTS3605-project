@@ -33,6 +33,33 @@ function fixtureCourse() {
   };
 }
 
+function crowdedResearchCourse() {
+  const course = fixtureCourse();
+  const sources = Array.from({ length: 13 }, (_, index) => ({
+    id: `P${index + 1}`,
+    kind: "pdf",
+    title: `旧课件切片 ${index + 1}`,
+    fileName: "旧课件.pdf",
+    text: "只包含传统理论，没有用户询问的最新研究。",
+    chunkId: `old-${index + 1}`,
+  }));
+  course.structureVersion = 2;
+  course.units[0].sourceIds = sources.map((item) => item.id);
+  course.units[0].lessons[0].sourceIds = sources.map((item) => item.id);
+  course.research.sources = sources;
+  return course;
+}
+
+const latestWebResult = [{
+  title: "2026 年最新研究原文",
+  url: "https://example.edu/latest-2026",
+  snippet: "2026 年最新研究的方法、实验和结论。",
+}];
+
+function latestWebRead() {
+  return "2026 年最新研究原文，包含新的方法、实验结果、适用条件与局限。";
+}
+
 const searchConfig = {
   enabled: true,
   maxResults: 5,
@@ -295,6 +322,176 @@ test("an unresolved first answer triggers one web fallback and is composed again
   assert.ok(session.research.operations.some((item) => item.detail?.includes("自动执行一轮联网补搜")));
 });
 
+test("fresh web evidence survives a full old-evidence budget in forced web research", async () => {
+  const course = crowdedResearchCourse();
+  let writerInput;
+  const session = await answerLearningQuestion({
+    course,
+    lesson: "l0",
+    question: "2026 年有哪些最新研究？",
+    scope: "web_force",
+    action: "ask",
+    config: {},
+    searchConfig,
+    llm: {
+      planner,
+      writer: (messages) => {
+        writerInput = JSON.parse(messages.at(-1).content);
+        const web = writerInput.evidence.find((item) => item.title === "2026 年最新研究原文");
+        assert.ok(web, "本次新网页必须进入写作输入");
+        assert.deepEqual(writerInput.retrieval.freshWebEvidenceIds, [web.id]);
+        assert.equal(writerInput.retrieval.webSearchExecuted, true);
+        return {
+          answer: `本次新网页给出了最新方法、实验和适用边界 [${web.id}]。\n\n旧课件只作为理论背景，不能替代最新研究。`,
+          claims: [{ text: "最新研究有本次网页支持", status: "supported", evidenceIds: [web.id] }],
+          gaps: [],
+        };
+      },
+    },
+    pdfRetrieve: () => ({ items: [], warnings: [] }),
+    search: async () => latestWebResult,
+    read: latestWebRead,
+  });
+  assert.equal(session.evidence.length, 14);
+  assert.equal(session.research.searchExecuted, true);
+  assert.equal(session.research.webSearchAttempted, true);
+  assert.equal(session.research.webEvidenceIncluded, true);
+  assert.equal(session.research.freshWebEvidenceCount, 1);
+  assert.equal(session.research.usedWeb, true);
+  assert.ok(session.evidence.some((item) => item.title === "2026 年最新研究原文" && item.status === "pending"));
+  assert.ok(session.research.operations.some((item) => item.type === "compose" && item.freshWebEvidence === 1));
+  recordResearchSession(course, session);
+  assert.ok(course.evidenceCenter.some((item) => item.title === "2026 年最新研究原文" && item.status === "pending"));
+});
+
+test("automatic web fallback includes fresh web evidence in the second writer call", async () => {
+  let writerCalls = 0;
+  let secondInput;
+  const session = await answerLearningQuestion({
+    course: crowdedResearchCourse(),
+    lesson: "l0",
+    question: "2026 年有哪些最新研究？",
+    scope: "web",
+    action: "ask",
+    config: {},
+    searchConfig,
+    llm: {
+      planner: sufficientPlanner,
+      writer: (messages) => {
+        writerCalls++;
+        if (writerCalls === 1) return {
+          answer: "现有资料不足，无法确认最新研究。",
+          claims: [{ text: "最新研究尚未覆盖", status: "insufficient", evidenceIds: [] }],
+          gaps: ["需要查找最新研究原文"],
+        };
+        secondInput = JSON.parse(messages.at(-1).content);
+        const web = secondInput.evidence.find((item) => item.title === "2026 年最新研究原文");
+        assert.ok(web, "自动补搜后的第二次写作必须看到新网页");
+        assert.deepEqual(secondInput.retrieval.freshWebEvidenceIds, [web.id]);
+        return {
+          answer: `补搜原文已经提供了最新研究结论 [${web.id}]。\n\n需要区分这一新证据与旧课件的背景说明。`,
+          claims: [{ text: "补搜网页覆盖最新研究", status: "supported", evidenceIds: [web.id] }],
+          gaps: [],
+        };
+      },
+    },
+    pdfRetrieve: () => ({ items: [], warnings: [] }),
+    search: async () => latestWebResult,
+    read: latestWebRead,
+  });
+  assert.equal(writerCalls, 2);
+  assert.ok(secondInput.evidence.some((item) => item.kind === "web"));
+  assert.equal(session.research.webEvidenceIncluded, true);
+  assert.equal(session.research.freshWebEvidenceCount, 1);
+  assert.match(session.answer, /补搜原文/);
+});
+
+test("fresh textbook evidence is prioritized without invoking an unused web planner", async () => {
+  let writerInput;
+  const session = await answerLearningQuestion({
+    course: crowdedResearchCourse(),
+    lesson: "l0",
+    question: "新上传课件如何解释这个概念？",
+    scope: "textbook",
+    action: "ask",
+    config: {},
+    searchConfig,
+    llm: {
+      planner: () => { throw new Error("非联网范围不应调用调研规划模型"); },
+      writer: (messages) => {
+        writerInput = JSON.parse(messages.at(-1).content);
+        const pdf = writerInput.evidence.find((item) => item.title === "本次新课件切片");
+        assert.ok(pdf, "本次新读取的课件不得被旧来源挤出回答预算");
+        return {
+          answer: `本次新课件直接解释了问题 [${pdf.id}]。\n\n旧资料只用于补充背景。`,
+          claims: [{ text: "新课件提供直接解释", status: "supported", evidenceIds: [pdf.id] }],
+          gaps: [],
+        };
+      },
+    },
+    pdfRetrieve: () => ({
+      items: [{ title: "本次新课件切片", fileName: "新课件.pdf", text: "对问题的直接解释。", chunkId: "fresh-pdf" }],
+      warnings: [],
+    }),
+  });
+  assert.ok(writerInput.evidence.some((item) => item.title === "本次新课件切片"));
+  assert.equal(session.research.webSearchAttempted, false);
+  assert.equal(session.research.webEvidenceIncluded, false);
+  assert.equal(session.research.usedWeb, false);
+});
+
+test("an attempted search without usable web evidence is not reported as web-grounded", async () => {
+  const session = await answerLearningQuestion({
+    course: crowdedResearchCourse(),
+    lesson: "l0",
+    question: "有没有最新研究？",
+    scope: "web_force",
+    action: "ask",
+    config: {},
+    searchConfig,
+    llm: { planner, writer: groundedWriter },
+    pdfRetrieve: () => ({ items: [], warnings: [] }),
+    search: async () => [],
+  });
+  assert.equal(session.research.searchExecuted, true);
+  assert.equal(session.research.webSearchAttempted, true);
+  assert.equal(session.research.webEvidenceIncluded, false);
+  assert.equal(session.research.freshWebEvidenceCount, 0);
+  assert.equal(session.research.usedWeb, false);
+});
+
+test("research planning falls back and malformed writer JSON gets one bounded retry", async () => {
+  let writerCalls = 0;
+  const session = await answerLearningQuestion({
+    course: fixtureCourse(),
+    lesson: "l0",
+    question: "请补充最新资料。",
+    scope: "web_force",
+    action: "ask",
+    config: {},
+    searchConfig,
+    llm: {
+      planner: (messages) => {
+        if (messages[0].content.includes("调研规划员")) throw new Error("模型未返回有效 JSON，请重试");
+        return { useWeb: true, reason: "需要新资料", coverage: "unknown", sourceMatch: "unknown" };
+      },
+      writer: (messages) => {
+        writerCalls++;
+        if (writerCalls === 1) throw new Error("模型未返回有效 JSON，请重试或更换支持 JSON 输出的模型");
+        return groundedWriter(messages);
+      },
+    },
+    pdfRetrieve: () => ({ items: [], warnings: [] }),
+    search: async () => latestWebResult,
+    read: latestWebRead,
+  });
+  assert.equal(writerCalls, 2);
+  assert.ok(session.research.operations.some((item) => item.type === "plan" && item.status === "partial"));
+  assert.ok(session.research.operations.some((item) => item.type === "compose" && item.status === "partial" && item.detail.includes("重试一次")));
+  assert.equal(session.research.webEvidenceIncluded, true);
+  assert.match(session.answer, /先直接回答/);
+});
+
 test("web research sends only queries, ignores local materials, stores pending evidence, and adoption creates a separate version", async () => {
   const queries = [];
   let localCalls = 0;
@@ -472,7 +669,7 @@ test("learning research UI exposes scope, claim evidence, plan review and versio
 test("research supplement boards render the full answer and keep claims in a separate disclosure", async () => {
   const integration = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
   const original = await readFile(new URL("./public/original.js", import.meta.url), "utf8");
-  assert.ok(integration.includes("isResearchSupplement && fullExplanation ? fullExplanation : bullets.join"));
+  assert.ok(integration.includes("const coherentNarration = fullExplanation || bullets.join"));
   assert.ok(integration.includes("查看观点与证据"));
   assert.ok(integration.includes("researchEvidenceHtml"));
   assert.ok(original.includes("${step.researchEvidenceHtml || \"\"}"));
@@ -598,7 +795,7 @@ test("display patch keeps upload button visible and evidence selection accessibl
   for (const id of ["courseGenerationProgress", "courseGenerationStage", "courseGenerationStep", "courseGenerationDetail"])
     assert.ok(html.includes(`id="${id}"`));
   assert.equal((html.match(/data-course-generation-step=/g) || []).length, 5);
-  for (const text of ["data-evidence-select", "evidenceSelectAll", "adoptSelectedEvidence", "rejectSelectedEvidence", "updateEvidenceSelectionUI", "centerIds: ids", "pollGenerationTask(task, progressId)", "progressId }"])
+  for (const text of ["data-evidence-select", "evidenceSelectAll", "adoptSelectedEvidence", "rejectSelectedEvidence", "updateEvidenceSelectionUI", "centerIds: ids", "pollGenerationTask(task, progressId)", "progressId, draftId: draftId || undefined"])
     assert.ok(research.includes(text), text);
   assert.ok(integration.includes("pollCourseGeneration"));
   assert.ok(server.includes("courseGenerationProgress"));
