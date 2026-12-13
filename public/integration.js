@@ -237,7 +237,7 @@ async function uploadHomeCourseware(input) {
   const files = [...(input?.files || [])];
   if (!files.length || homeCoursewareUploadPending) return;
   if (serverMode?.pdfTextbook !== "enabled") {
-    showToast("请先在服务端配置百炼 AccessKey、WORKSPACE_ID 和 LLM_API_KEY");
+    showToast("请配置百炼 AccessKey 和 WORKSPACE_ID，并启用 Magpie 订阅或配置 API 模型");
     input.value = "";
     return;
   }
@@ -1272,7 +1272,7 @@ async function generateLessonPractice(btn) {
   if (!documentIds.length && !versionIds.length) return showToast(`请选择${chapterMode ? "本章" : "本讲"}课件`);
   if (documentIds.length + versionIds.length > 8) return showToast("一次练习最多选择 8 份资料，请减少选择");
   if (versionIds.length && !el("practiceCanvasConsent")?.checked) return showToast("请明确同意将 Canvas 文本发送给已配置模型");
-  if (versionIds.length && serverMode?.mode !== "live") return showToast("请先配置模型 key");
+  if (versionIds.length && serverMode?.mode !== "live") return showToast("请先启用 Magpie 订阅或配置 API 模型");
   if (documentIds.length && serverMode?.pdfTextbook !== "enabled") return showToast("包含 PDF 时需先配置百炼");
   const courseId = activeCourse.id, lessonId = currentLesson().id, target = captureView();
   const key = `practice:${courseId}:${lessonId}:${documentIds.slice().sort().join(",")}:${versionIds.slice().sort().join(",")}`;
@@ -1995,7 +1995,7 @@ async function generateChapterKnowledge(context) {
   if (!documentIds.length && !versionIds.length) return showToast("请至少选择一份可用课件或 Canvas 版本");
   if (documentIds.length + versionIds.length > 8) return showToast("一次联合生成最多选择 8 份资料，请减少选择");
   if (documentIds.length && serverMode?.pdfTextbook !== "enabled") return showToast("包含 PDF 时需先配置百炼");
-  if (versionIds.length && serverMode?.mode !== "live") return showToast("Canvas 文本生成需要先配置模型 key");
+  if (versionIds.length && serverMode?.mode !== "live") return showToast("Canvas 文本生成需要先启用 Magpie 订阅或配置 API 模型");
   if (versionIds.length && !el("chapterCanvasConsent")?.checked) return showToast("请明确同意将 Canvas 文本发送给已配置模型");
   const key = `chapter-generate:${context.courseId}:${context.unitId}:${documentIds.slice().sort().join(",")}:${versionIds.slice().sort().join(",")}`;
   return runFrontendTask({ key, label: `生成知识点 · ${context.title}`, lock: `chapter-generate:${context.courseId}:${context.unitId}`, target: { ...captureView(), chapterId: context.unitId } }, async task => {
@@ -2037,8 +2037,8 @@ async function openMaterials(legacy = false) {
     const enabled = serverMode?.pdfTextbook === "enabled";
     const maxMb = Math.round((Number(serverMode?.pdfMaxBytes) || 100e6) / 1e6);
     const notice = enabled
-      ? "阿里云百炼负责 PDF 解析、独立知识库索引和原文检索，DeepSeek 依据真实切片生成课程骨架及最终课程。检索不到可核验原文时会停止，不会按模型记忆补写。"
-      : "PDF 教材模式尚未启用：请在服务端配置阿里云 AccessKey、WORKSPACE_ID 和 LLM_API_KEY，然后重启。配置完成后即可在下方上传并索引 PDF。";
+      ? "阿里云百炼负责 PDF 解析、独立知识库索引和原文检索，所选模型依据真实切片生成课程骨架及最终课程。检索不到可核验原文时会停止，不会按模型记忆补写。"
+      : "PDF 教材模式尚未启用：请启用 Magpie 订阅或配置 API 模型，并完成百炼 AccessKey 和 WORKSPACE_ID 配置。配置完成后即可在下方上传并索引 PDF。";
     dialog(
       '<h3 class="font-bold mb-3">课程资料 · 百炼 PDF</h3><section class="pdf-workflow-section" aria-labelledby="pdfMaterialsTitle"><div class="flex flex-wrap items-center justify-between gap-2"><h4 id="pdfMaterialsTitle" class="text-sm font-bold">PDF 教材模式</h4><span class="text-xs ' +
         (enabled ? "text-emerald-700" : "text-slate-500") +
@@ -2286,11 +2286,15 @@ const settingsLabels = {
   ALIBABA_CLOUD_ACCESS_KEY_ID: "阿里云 AccessKey ID", ALIBABA_CLOUD_ACCESS_KEY_SECRET: "阿里云 AccessKey Secret",
 };
 function updateApiModeLabel() {
-  el("apiModeLabel").textContent = (serverMode?.settingsRestartRequired ? "待重启 · " : "") +
-    (serverMode?.mode === "live" ? "服务端模型 · " + serverMode.model : "未配置模型 · 示范课");
+  const model = serverMode?.mode === "live"
+    ? (serverMode.magpie ? "Magpie · " : "服务端模型 · ") + serverMode.model
+    : "未配置模型 · 示范课";
+  el("apiModeLabel").textContent = (serverMode?.settingsRestartRequired ? "待重启 · " : "") + model;
+  const status = el("serverStatus");
+  if (status) status.textContent = model + " · 百炼 PDF " + (serverMode?.pdfTextbook === "enabled" ? "已启用" : "未启用");
 }
-async function settingsRequest(method = "GET", payload) {
-  const response = await fetch("/api/settings", {
+async function settingsRequest(method = "GET", payload, endpoint = "/api/settings") {
+  const response = await fetch(endpoint, {
     method, headers: { "X-HyperKnow-Settings": "1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
     ...(payload ? { body: JSON.stringify(payload) } : {}), cache: "no-store",
   });
@@ -2306,9 +2310,82 @@ function settingsSecret(key, state) {
 }
 const protocolLabels = { 'chat-completions': 'OpenAI Chat Completions', responses: 'OpenAI Responses', 'anthropic-messages': 'Anthropic Messages' };
 let providerEditingId = null;
+function magpiePanel(selection, defaultPort = 3425) {
+  return '<legend>Magpie 订阅</legend>' +
+    (selection ? '<strong>已启用 · ' + escapeHTML(selection.model) + '</strong>' : '') +
+    '<p class="settings-help">在本机 Magpie 登录 ChatGPT、Claude 或 Copilot 后，检测可用模型。无需在这里填写密钥。 <a href="https://usemagpie.ai/docs/subscriptions" target="_blank" rel="noopener noreferrer">接入说明 ↗</a></p>' +
+    '<div class="magpie-row"><label class="settings-field magpie-port">本机端口<input id="magpiePort" inputmode="numeric" maxlength="5" value="' + (selection?.port || defaultPort) + '"></label>' +
+    '<button type="button" id="magpieDetect" class="magpie-primary">检测模型</button>' +
+    (selection ? '<button type="button" id="magpieDisable">' + (serverMode?.apiConfigured === false ? '返回示范模式' : '切回 API') + '</button>' : '') +
+    '</div><div id="magpiePicker" hidden><label class="settings-field">订阅模型<select id="magpieModel"></select></label>' +
+    '<div class="magpie-row"><button type="button" id="magpieEnable" class="magpie-primary">启用订阅</button>' +
+    '<button type="button" id="magpieTest">测试一次</button><span class="settings-help">测试会发送一句短消息，消耗少量额度。</span></div>' +
+    '<p class="settings-help">启用后，提问和相关课程片段会经 Magpie 发给所选模型。搜索、百炼解析和视觉服务单独配置。</p></div>' +
+    '<p id="magpieMessage" class="settings-message" role="status"></p>';
+}
+function bindMagpie() {
+  const panel = el("magpiePanel");
+  if (!panel) return;
+  const portInput = el("magpiePort"), picker = el("magpiePicker"), select = el("magpieModel");
+  const message = el("magpieMessage");
+  const show = (text, failed = false) => {
+    message.toggleAttribute("data-error", failed);
+    message.textContent = text;
+  };
+  portInput.oninput = () => { picker.hidden = true; select.replaceChildren(); show(""); };
+  portInput.onkeydown = (event) => {
+    if (event.key === "Enter") { event.preventDefault(); el("magpieDetect").click(); }
+  };
+  select.onchange = () => show("");
+  async function run(action) {
+    const port = Number(portInput.value);
+    if (action !== "disable" && (!/^\d{1,5}$/.test(portInput.value) || port < 1 || port > 65535)) {
+      show("请输入 1 到 65535 之间的本机端口。", true);
+      return;
+    }
+    const version = settingsOpenVersion;
+    const active = settingsFormState.magpie;
+    const payload = action === "disable" ? { action } : { action, port, model: select.value };
+    if (action === "detect") { picker.hidden = true; select.replaceChildren(); }
+    panel.disabled = true;
+    show({ detect: "正在读取本机模型…", test: "正在测试订阅模型…", enable: "正在启用…", disable: "正在切换…" }[action]);
+    try {
+      const result = await settingsRequest("POST", payload, "/api/settings/magpie");
+      if (action === "enable" || action === "disable") {
+        serverMode = await request("/status");
+        updateApiModeLabel();
+        if (version !== settingsOpenVersion || !panel.isConnected) return;
+        settingsFormState.magpie = result.selection;
+        panel.innerHTML = magpiePanel(result.selection, settingsFormState.magpiePort);
+        bindMagpie();
+        el("magpieMessage").textContent = action === "enable" ? "新请求已切换到订阅模型。" :
+          (serverMode.mode === "live" ? "已切回原 API 配置。" : "已返回示范模式。");
+        return;
+      }
+      if (version !== settingsOpenVersion || !panel.isConnected) return;
+      if (action === "test") { show("模型已回复，测试成功。"); return; }
+      if (!result.models.length) {
+        show("已连接 Magpie，未找到可用的订阅模型。请在 Magpie 登录订阅并启用模型后重新检测。", true);
+        return;
+      }
+      const names = { codex: "ChatGPT", claude: "Claude", copilot: "GitHub Copilot", gemini: "Gemini", antigravity: "Antigravity" };
+      for (const id of result.models) {
+        select.add(new Option((names[id.split("/")[0]] || "订阅") + " · " + id, id));
+      }
+      if (active?.port === port && result.models.includes(active.model)) select.value = active.model;
+      picker.hidden = false;
+      show("检测到 " + result.models.length + " 个订阅模型。");
+    } catch (err) { show(err.message, true); }
+    finally { panel.disabled = false; }
+  }
+  el("magpieDetect").onclick = () => run("detect");
+  el("magpieTest").onclick = () => run("test");
+  el("magpieEnable").onclick = () => run("enable");
+  if (el("magpieDisable")) el("magpieDisable").onclick = () => run("disable");
+}
 function renderProviderManager(state) {
   const profiles = state.profiles || [];
-  return '<fieldset class="settings-group"><legend>模型供应商</legend><p class="settings-help">当前运行：' + escapeHTML(state.runningProfile?.name || '现有配置') + '；下次启动：' + escapeHTML(profiles.find((p) => p.id === state.activeProfileId)?.name || '现有配置') + '。保存或切换后重启生效。</p><div class="provider-list">' + profiles.map((p) => '<article class="provider-card"><strong>' + escapeHTML(p.name) + '</strong><p>' + escapeHTML(protocolLabels[p.protocol] || p.protocol) + ' · ' + escapeHTML(p.model) + '</p><small>' + (p.hasKey ? '密钥已配置' : '未配置密钥') + (p.id === state.activeProfileId ? ' · 下次使用' : '') + '</small><div class="provider-actions"><button type="button" data-provider-edit="' + escapeHTML(p.id) + '">编辑</button><button type="button" data-provider-select="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId ? 'disabled' : '') + '>设为使用项</button><button type="button" data-provider-delete="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId || profiles.length < 2 ? 'disabled' : '') + '>删除</button></div></article>').join('') + '</div><button type="button" class="pdf-action" onclick="editModelProvider()">＋ 新增供应商</button><div id="providerEditor"></div><p id="providerMessage" role="status" class="settings-message"></p></fieldset>';
+  return '<fieldset class="settings-group"><legend>API 模型供应商</legend><p class="settings-help">API 模式下使用：' + escapeHTML(state.runningProfile?.name || '现有配置') + '；下次启动：' + escapeHTML(profiles.find((p) => p.id === state.activeProfileId)?.name || '现有配置') + '。修改后重启生效。使用 Magpie 期间保留这些配置。</p><div class="provider-list">' + profiles.map((p) => '<article class="provider-card"><strong>' + escapeHTML(p.name) + '</strong><p>' + escapeHTML(protocolLabels[p.protocol] || p.protocol) + ' · ' + escapeHTML(p.model) + '</p><small>' + (p.hasKey ? '密钥已配置' : '未配置密钥') + (p.id === state.activeProfileId ? ' · 下次使用' : '') + '</small><div class="provider-actions"><button type="button" data-provider-edit="' + escapeHTML(p.id) + '">编辑</button><button type="button" data-provider-select="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId ? 'disabled' : '') + '>设为使用项</button><button type="button" data-provider-delete="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId || profiles.length < 2 ? 'disabled' : '') + '>删除</button></div></article>').join('') + '</div><button type="button" class="pdf-action" onclick="editModelProvider()">＋ 新增供应商</button><div id="providerEditor"></div><p id="providerMessage" role="status" class="settings-message"></p></fieldset>';
 }
 function bindProviderActions() {
   const form = el('settingsForm');
@@ -2352,8 +2429,9 @@ async function saveModelProvider(button) {
 function renderSettingsForm(state) {
   settingsFormState = state;
   const v = state.values;
-  el("settingsForm").innerHTML = '<p class="settings-notice">本机共享配置，不是多用户独立账号。保存到本地 data/settings.json，优先于 .env，重启后生效。密钥以明文存储在本机文件，请保护电脑和备份。</p>' +
+  el("settingsForm").innerHTML = '<p class="settings-notice">本机共享配置。Magpie 切换立即生效。API、搜索与百炼配置保存到本机 data/settings.json，优先于 .env，重启后生效。密钥以明文存储，请保护电脑和备份。</p>' +
     '<p id="settingsRestartNotice" class="settings-notice" ' + (state.restartRequired ? '' : 'hidden') + '>配置已保存，请关闭启动窗口后重新运行 start.bat。当前请求仍使用原配置；保存不会验证密钥、额度或自动调用云端。</p>' +
+    '<fieldset id="magpiePanel" class="settings-group magpie-panel">' + magpiePanel(state.magpie, state.magpiePort) + '</fieldset>' +
     renderProviderManager(state) +
     '<details class="settings-group"><summary>搜索服务配置</summary><label class="settings-field" for="setting-SEARCH_PROVIDER"><span>搜索提供商</span><select id="setting-SEARCH_PROVIDER" data-setting-value="SEARCH_PROVIDER">' +
     [["auto", "自动选择"], ["deepseek", "DeepSeek"], ["tavily", "Tavily"], ["brave", "Brave"], ["duckduckgo", "DuckDuckGo"]].map(([key, label]) => '<option value="' + key + '" ' + (v.SEARCH_PROVIDER === key ? 'selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
@@ -2364,6 +2442,7 @@ function renderSettingsForm(state) {
     settingsSecret('ALIBABA_CLOUD_ACCESS_KEY_ID', state) + settingsSecret('ALIBABA_CLOUD_ACCESS_KEY_SECRET', state) +
     settingsInput('WORKSPACE_ID', '百炼业务空间 ID', v.WORKSPACE_ID) + '<label class="settings-field" for="setting-BAILIAN_ENDPOINT"><span>百炼区域</span><select id="setting-BAILIAN_ENDPOINT" data-setting-value="BAILIAN_ENDPOINT"><option value="bailian.cn-beijing.aliyuncs.com">北京（bailian.cn-beijing.aliyuncs.com）</option></select></label><p class="settings-help">页面首版仅支持北京区域，不接受自定义百炼地址，避免泄漏凭据。</p></details>' +
     '<p id="settingsMessage" role="status" class="settings-message"></p><div class="settings-actions"><button type="button" onclick="closeApiModal()" class="pdf-action">取消</button><button type="submit" id="saveSettingsBtn" class="pdf-action pdf-rebuild-primary">保存搜索与百炼（重启生效）</button></div>';
+  bindMagpie();
   bindProviderActions();
 }
 openApiModal = async () => {
@@ -2373,8 +2452,15 @@ openApiModal = async () => {
   el("apiModal").classList.remove("hidden");
   el("apiModal").querySelector('.settings-close')?.focus();
   el("settingsForm").innerHTML = '<p role="status">正在读取配置…</p>';
-  el("serverStatus").textContent = '当前运行：' + (serverMode?.mode === 'live' ? serverMode.model : '示范模式') + '；PDF：' + (serverMode?.pdfTextbook === 'enabled' ? '已启用' : '未启用');
-  try { const state = await settingsRequest(); if (version === settingsOpenVersion && !el("apiModal").classList.contains("hidden")) renderSettingsForm(state); }
+  updateApiModeLabel();
+  try {
+    const [state, status] = await Promise.all([settingsRequest(), request("/status")]);
+    if (version === settingsOpenVersion && !el("apiModal").classList.contains("hidden")) {
+      serverMode = status;
+      updateApiModeLabel();
+      renderSettingsForm(state);
+    }
+  }
   catch (e) { if (version === settingsOpenVersion) el("settingsForm").textContent = e.message; }
 };
 function closeApiModal() {

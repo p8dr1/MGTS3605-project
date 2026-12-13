@@ -28,7 +28,7 @@ export async function callModel(config, messages, json = false, model = config.m
   const protocol = config.protocol || "chat-completions";
   const endpoint = modelEndpoint(config.base, protocol);
   const extra = json ? [{ role: "system", content: "只返回一个有效 JSON 值，不使用 Markdown 围栏或额外说明。" }] : [];
-  const input = protocol === "chat-completions" ? messages : [...extra, ...messages];
+  const input = protocol === "chat-completions" && !config.magpie ? messages : [...extra, ...messages];
   const safeFetch = (url, options) => fetcher(url, { ...options, redirect: "error" });
   let value;
   try {
@@ -46,11 +46,17 @@ export async function callModel(config, messages, json = false, model = config.m
     }
     const request = protocol === "responses"
       ? { model, instructions: input.filter((m) => m.role === "system").map((m) => m.content).join("\n\n"), input: input.filter((m) => m.role !== "system"), max_output_tokens: 16000, ...(json ? { text: { format: { type: "json_object" } } } : {}) }
-      : { model, messages: input, temperature: 0.4, ...(json ? { response_format: { type: "json_object" } } : {}) };
+      : { model, messages: input, ...(config.magpie ? {} : { temperature: 0.4 }), ...(json ? { response_format: { type: "json_object" } } : {}) };
     const response = await safeFetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.key}` }, body: JSON.stringify(request), signal: AbortSignal.timeout(Math.max(30000, Number(process.env.LLM_TIMEOUT_MS) || 600000)) });
     if (!response.ok) throw Object.assign(new Error("http"), { status: response.status });
     value = await response.json();
   } catch (error) {
+    if (config.magpie) {
+      if (error.status === 429) throw new Error("Magpie 订阅额度不足或请求过于频繁，请在 Magpie 的用量页查看。");
+      if ([401, 403].includes(error.status)) throw new Error("Magpie 订阅授权失败，请在 Magpie 重新登录。");
+      if (error.status === 404) throw new Error("Magpie 找不到该模型，请在设置里重新检测。");
+      throw new Error("Magpie 模型请求失败，请检查本机网关和订阅状态。");
+    }
     if (error instanceof Anthropic.APIError || Number.isInteger(error.status)) throw new Error(`模型服务（${protocol}）返回 HTTP ${error.status || "未知"}，请检查地址、协议、模型和额度`);
     if (error.message === "incomplete") throw new Error(`模型服务（${protocol}）拒绝回答、输出被截断或请求了不支持的工具，未保存结果`);
     const names = new Set(["TimeoutError", "AbortError"]);

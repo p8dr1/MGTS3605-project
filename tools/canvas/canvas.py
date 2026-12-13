@@ -110,6 +110,39 @@ def token_from_keychain():
     return proc.stdout.decode().strip()
 
 
+def download_file(info, destination):
+    """Download one accessible file from the verified Canvas response."""
+    url = info["url"]
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.netloc != "oc.sjtu.edu.cn":
+        raise RuntimeError("下载地址不是交大 Canvas HTTPS 地址，已停止。")
+    target = destination.expanduser().resolve()
+    if target.exists() or not target.parent.is_dir():
+        raise RuntimeError("目标已存在或父目录不存在；不会覆盖。")
+    temporary = None
+    try:
+        # Canvas supplies a signed download URL. Never send the API bearer here.
+        with urllib.request.build_opener(DownloadRedirect()).open(url, timeout=60) as response:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+                temporary = pathlib.Path(out.name)
+                size = 0
+                while chunk := response.read(1024 * 1024):
+                    out.write(chunk)
+                    size += len(chunk)
+        if size != info["size"]:
+            raise RuntimeError("下载字节数与 Canvas 元数据不符，未保存目标文件。")
+        if os.name == "nt":
+            os.rename(temporary, target)  # Fails if the target already exists on Windows.
+        else:
+            os.link(temporary, target)
+        return {"path": str(target), "bytes": size, "source_name": info["display_name"]}
+    except (urllib.error.URLError, TimeoutError):
+        raise RuntimeError("课件下载失败或遇到重定向；未输出带凭据的下载地址。") from None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -170,36 +203,7 @@ def main():
                 matches = [info]
         if len(matches) != 1 or matches[0].get("locked_for_user"):
             raise RuntimeError("文件不存在于此课程可访问文件列表中。")
-        info = matches[0]
-        url = info["url"]
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "https" or parts.netloc != "oc.sjtu.edu.cn":
-            raise RuntimeError("下载地址不是交大 Canvas HTTPS 地址，已停止。")
-        target = args.destination.expanduser().resolve()
-        if target.exists() or not target.parent.is_dir():
-            raise RuntimeError("目标已存在或父目录不存在；不会覆盖。")
-        temporary = None
-        try:
-            # Canvas supplies a signed download URL. Never send the API bearer here.
-            with urllib.request.build_opener(DownloadRedirect()).open(url, timeout=60) as response:
-                with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
-                    temporary = pathlib.Path(out.name)
-                    size = 0
-                    while chunk := response.read(1024 * 1024):
-                        out.write(chunk)
-                        size += len(chunk)
-            if size != info["size"]:
-                raise RuntimeError("下载字节数与 Canvas 元数据不符，未保存目标文件。")
-            if os.name == "nt":
-                os.rename(temporary, target)  # Fails if the target already exists on Windows.
-            else:
-                os.link(temporary, target)
-            print(json.dumps({"path": str(target), "bytes": size, "source_name": info["display_name"]}, ensure_ascii=False))
-        except (urllib.error.URLError, TimeoutError):
-            raise RuntimeError("课件下载失败或遇到重定向；未输出带凭据的下载地址。") from None
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        print(json.dumps(download_file(matches[0], args.destination), ensure_ascii=False))
         return
     params = {"per_page": 100}
     if args.command == "profile":

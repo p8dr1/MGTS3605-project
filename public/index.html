@@ -725,6 +725,22 @@
     .settings-actions button { padding: 8px 16px; border-radius: 10px; }
     .settings-message { font-size: 13px; color: #9a3412; line-height: 1.7; }
     .settings-modal :focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+    .magpie-panel { border-color: #c7d2fe; background: #fafbff; }
+    .magpie-panel legend { padding: 0 5px; color: #3730a3; }
+    .magpie-panel a { color: #4f46e5; text-decoration: underline; text-underline-offset: 3px; }
+    .magpie-panel .settings-field { margin: 0; }
+    .magpie-panel .magpie-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+    .magpie-panel .magpie-port { flex-direction: row; align-items: center; color: #475569; }
+    .magpie-panel .magpie-port input:not([type="checkbox"]) { width: 84px; min-height: 40px; font-variant-numeric: tabular-nums; }
+    .magpie-panel button { background: #fff; border: 1px solid #c7d2fe; color: #4338ca; font-weight: 600; font-size: 13px; border-radius: 9px; padding: 7px 14px; min-height: 40px; }
+    .magpie-panel button:hover { background: #eef2ff; }
+    .magpie-panel .magpie-primary { background: #4f46e5; color: white; border-color: transparent; }
+    .magpie-panel .magpie-primary:hover { background: #4338ca; }
+    .magpie-panel button:disabled { opacity: .55; cursor: wait; }
+    .magpie-panel strong { display: block; font-size: 13px; margin-bottom: 6px; color: #3730a3; }
+    #magpiePicker { margin-top: 14px; }
+    #magpieMessage:not(:empty) { margin-top: 10px; }
+    #magpieMessage:not([data-error]) { color: #4338ca; }
   </style>
 </head>
 <body data-view="home" class="h-screen flex flex-col overflow-hidden select-none sm:select-auto">
