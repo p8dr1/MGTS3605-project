@@ -42,6 +42,7 @@ function part(start,end) {
 }
 // Reuse the GitHub course handlers and validation. All mutable state is scoped to one room/request.
 const core = [
+  'import {directCourse} from "../direct-course.mjs";',
   part("import { reaAction", "import { createMagpie"),
   part("import { callModel", "import { createSettings"),
   part("import { blankCourse","import { createPdfWorkflow"),
@@ -59,11 +60,12 @@ const core = [
   part('const schemas =','async function body(req)').replace('if (selected.magpie) await verifyGateway(selected.port);','if (selected.browserCall) return selected.browserCall(messages,json);'),
   part('const researchLlm =', 'const mime ='),
   part('      if (\n        req.method === "GET" &&\n        parts[3]', '      if (url.pathname === "/api/status")'),
+  'if(config.browserCall && url.pathname==="/api/courses" && req.method==="POST" && b.modelOnly===true) return directCourse({body:b,call:llm,validate,save,event,progress:updateCourseGeneration});',
   part('      if (url.pathname === "/api/history")', '    let relative = decodeURIComponent').trimEnd().slice(0,-1),
   '}',
 ].join("\n").replaceAll("启用 Magpie 订阅或配置 API 模型","配置本次会话的 API 模型").replaceAll("正在写入本地课程库","正在保存课程").replaceAll("本机原文匹配","原文匹配");
 if(!core.includes("return selected.browserCall(messages,json)"))throw Error("Missing Magpie task bridge");
-save("generated/core.mjs",replace(core.replace('db.prepare("DELETE FROM courses WHERE id=?")','if(c.webMaterials)db.prepare("DELETE FROM events WHERE course=?").run(c.id); db.prepare("DELETE FROM courses WHERE id=?")').replace("completedStages:Object.values", "webMaterials:!!c.webMaterials,completedStages:Object.values"),'          db.exec("BEGIN");','          return send(res, 200, c);',
+save("generated/core.mjs",replace(core.replace('db.prepare("DELETE FROM courses WHERE id=?")','if(c.webMaterials)db.prepare("DELETE FROM events WHERE course=?").run(c.id); db.prepare("DELETE FROM courses WHERE id=?")').replace("completedStages:Object.values", "directOnly:c.research?.kind==='model-only',webMaterials:!!c.webMaterials,completedStages:Object.values"),'          db.exec("BEGIN");','          return send(res, 200, c);',
   '          if(converted) { initializeChapters(c); save(c); }\n'));
 let html=read(repo+"public/index.html");
 html=replace(html,'        <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">','        <div class="mt-4 flex flex-wrap gap-4 items-center justify-between">',
@@ -102,13 +104,34 @@ js=replace(js,"async function openMaterials(legacy = false) {","async function u
 js=js.replace('const visualControls = stage === "lecture" && !course.readOnlySnapshot','const visualControls = stage === "lecture" && !course.readOnlySnapshot && !course.webMaterials')
   .replace('researchEvidenceHtml: researchEvidenceHtml + canvasSourceHtml(s.canvasSource),',
   'researchEvidenceHtml: researchEvidenceHtml + canvasSourceHtml(s.canvasSource) + (s.sourceLabel ? `<p class="mt-4 text-xs text-indigo-700">课件出处 · ${escapeHTML(s.sourceLabel)}</p>` : ""),')
-  .replace('c.canvas ? "Canvas 课程" : c.seedKey', 'c.webMaterials ? "导入课件" : c.canvas ? "Canvas 课程" : c.seedKey')
+  .replace('c.canvas ? "Canvas 课程" : c.seedKey', 'c.directOnly ? "订阅生成 · 未联网核验" : c.webMaterials ? "导入课件" : c.canvas ? "Canvas 课程" : c.seedKey')
   .replace('const controls = appState.activeStage === "practice" ? practiceControls() : "";','const controls = !activeCourse?.webMaterials && appState.activeStage === "practice" ? practiceControls() : "";')
   .replace('appState.activeStage === "practice" && qs.length ?', '!activeCourse?.webMaterials && appState.activeStage === "practice" && qs.length ?')
   .replace(': activeCourse?.canvas\n      ?', ': activeCourse?.canvas || activeCourse?.webMaterials\n      ?')
   .replace('    directory.hidden = !course.canvas;', '    directory.hidden = !course.canvas;\n    el("webDelete").hidden=!course.webMaterials;');
 save("site/integration.js",js);
-save("site/research-ui.js",read(repo+"public/research-ui.js").replaceAll("多轮搜索、打开网页、保存证据","检索网页摘要、保存证据"));
+const researchUI=read(repo+"public/research-ui.js")
+  .replaceAll("多轮搜索、打开网页、保存证据","检索网页摘要、保存证据")
+  .replace('  el("confirmPlanBtn").addEventListener',`
+  if(serverMode?.magpie) {
+    const button=document.createElement("button");
+    button.type="button";button.id="modelOnlyBtn";
+    button.className="plan-review-action border border-slate-300 text-slate-700";
+    button.textContent="仅用订阅模型生成";
+    button.addEventListener("click",createCourseWithConfirmedPlan);
+    const group=el("confirmPlanBtn").parentElement;
+    group.append(button);
+    const note=document.createElement("p");
+    note.className="settings-help mt-2";
+    note.textContent="仅用订阅模型生成会跳过网页检索，按上方目标和所选方向编写课程。内容未经联网核验。";
+    group.after(note);
+  }
+  el("confirmPlanBtn").addEventListener`)
+  .replace('function createCourseWithConfirmedPlan() {','function createCourseWithConfirmedPlan(event) {\n  const modelOnly=event?.currentTarget?.id==="modelOnlyBtn";\n  if(modelOnly && !serverMode?.magpie)return showToast("请先启用 Magpie 订阅");')
+  .replace('const key = `course:', 'const key = `course:${modelOnly?"direct":"web"}:')
+  .replace('{ title, plan, progressId, draftId:', '{ title, plan, progressId, ...(modelOnly?{modelOnly:true}:{}), draftId:');
+if(!researchUI.includes("modelOnly:true") || !researchUI.includes("modelOnlyBtn"))throw Error("Missing direct generation controls");
+save("site/research-ui.js",researchUI);
 save("site/canvas-ui.js",read(repo+"public/canvas-ui.js").replace('scopeId===null?library():showImportedCourse()', 'scopeId===null?library().then(()=>{ $("library").hidden=true; return openWork("demo",false); }):showImportedCourse()').replaceAll("本机原文匹配","示例原文匹配"));
 save("site/calendar.js",read(repo+"public/calendar.js").replace("导入一门 Canvas 课程后，作业会出现在这里。","请在桌面版使用 Canvas 同步作业与截止日期。网页版与桌面版的学习空间彼此独立。"));
 rmSync("site/canvas-import.js");

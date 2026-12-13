@@ -120,7 +120,21 @@ try {
     const saved=await page.evaluate(async title=>{const list=await request("/courses?view=cards");return request("/courses/"+list.find(c=>c.title===title).id);},title);
     assert.equal(saved.units[0].lessons[0].title,"定义");assert.equal(saved.research.sources[0].url,"https://example.edu/test");
     console.log("Passed planned research, two model rounds, real course validation, citations and saving");
-  } else await page.keyboard.press("Escape");
+    await page.fill("#homeTopic","边际贡献的例子");
+    await page.click("#homeCreateBtn");
+    await page.waitForSelector("#confirmPlanBtn");
+  }
+  const searchBefore=webCalls;
+  await page.click("#modelOnlyBtn");
+  await page.waitForFunction(()=>document.querySelector("#homeCourseGrid").innerText.includes("未联网核验"));
+  assert.equal(webCalls,searchBefore);
+  const direct=await page.evaluate(async()=>{
+    const cards=await request("/courses?view=cards");
+    return request("/courses/"+cards.find(c=>c.directOnly).id);
+  });
+  assert.equal(direct.research.searchExecuted,false);
+  assert.equal(direct.units[0].sourceIds,undefined);
+  console.log("Passed explicit model-only course, no web claims or source IDs");
   const chat=()=>page.evaluate(async()=>{
     const courses=await request("/courses?view=cards");
     const path="/courses/"+courses[0].id;
@@ -130,6 +144,7 @@ try {
     return [result.answer,research.answer];
   });
   assert.deepEqual(await chat(),["由测试网关回答","按课程定义计算边际贡献。"]);
+  await page.evaluate(id=>request("/courses/"+id,"DELETE"),direct.id);
   code=429;const old=postCount;
   await assert.rejects(chat(),/额度不足/);assert.equal(postCount,old+1);
   assert.ok(calls.every(c=>c.model===model && c.reasoning_effort==="high"));
