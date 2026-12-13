@@ -775,12 +775,24 @@
           for (const box of el.querySelectorAll(".board-formula")) {
             if (box.childElementCount) continue;
             const raw = box.textContent.trim();
-            // Split plain parallel equations only. A LaTeX \; is spacing.
-            if (/^\$\$[^\\{}$]*[；;][^\\{}$]*\$\$$/.test(raw)) {
-              const equations = raw.slice(2, -2).split(/[；;]/).map(s => s.trim()).filter(Boolean);
-              if (equations.length > 1 && equations.every(s => /[=＝]/.test(s)))
-                box.textContent = equations.map(s => "$$" + s + "$$").join("\n");
+            // KaTeX treats full-width operators as text without break points.
+            // Only normalize plain expressions, never commands such as \; or \text.
+            if (!/^\$\$[^\\{}$]+\$\$$/.test(raw)) continue;
+            const expression = raw.slice(2, -2).replace(/[＝＋－＜＞]/g, c => c.normalize("NFKC"));
+            let depth = 0, start = 0;
+            const equations = [];
+            for (let i = 0; i < expression.length; i++) {
+              const c = expression[i];
+              if ("(（[【".includes(c)) depth++;
+              if (")）]】".includes(c)) depth--;
+              if (depth === 0 && "；;，".includes(c)) {
+                equations.push(expression.slice(start, i).trim());
+                start = i + 1;
+              }
             }
+            equations.push(expression.slice(start).trim());
+            const lines = depth === 0 && equations.every(s => s.includes("=")) ? equations : [expression];
+            box.textContent = lines.map(s => "$$" + s + "$$").join("\n");
           }
           renderMathInElement(el, {
             delimiters: [

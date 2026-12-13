@@ -218,7 +218,14 @@ async function check() {
       const card=document.createElement("div");
       card.style.width=Math.min(innerWidth-106,516)+"px";
       document.body.append(card);
-      for(const formula of ["单位边际贡献 = 单价 − 单位变动成本；保本销量 = 每月固定成本 ÷ 单位边际贡献","当月利润 = 实际销量 × 单位边际贡献 − 每月固定成本 = 180 × 20 − 2400 = 1200 元","a=\\frac{1}{2}\\;b=2"]){
+      for(const formula of [
+        "单位边际贡献 = 单价 − 单位变动成本；保本销量 = 每月固定成本 ÷ 单位边际贡献",
+        "当月利润 = 实际销量 × 单位边际贡献 − 每月固定成本 = 180 × 20 − 2400 = 1200 元",
+        "a=\\frac{1}{2}\\;b=2",
+        "单位边际贡献＝50－30＝20（元/件）",
+        "2400÷20＝120（件），180×20－2400＝1200（元）",
+        "f(x＝1，y＝2)＝3",
+      ]){
         const box=document.createElement("div");
         box.className="board-formula";box.textContent="$$"+formula+"$$";card.append(box);
       }
@@ -227,7 +234,7 @@ async function check() {
       const sizes=[...card.querySelectorAll(".katex-display")].map(n=>[n.clientWidth,n.scrollWidth]);
       card.remove();return sizes;
     });
-    assert.equal(widths.length,4);
+    assert.equal(widths.length,8);
     assert.ok(widths.every(([w,s])=>w>0 && s<=w+1),JSON.stringify(widths));
   }
   await page.click("#apiModeBadge");
