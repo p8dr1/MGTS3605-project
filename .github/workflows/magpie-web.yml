@@ -1,0 +1,21 @@
+name: Windows Magpie web
+on:
+  push:
+    branches: ['codex/magpie-web']
+  pull_request:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/magpie-web.yml']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Web gateway and portable desktop regression
+        run: .\runtime\node.exe --test --test-concurrency=1 web/magpie-browser.test.mjs magpie-test.mjs settings-test.mjs model-client-test.mjs
+      - name: Windows launcher, Canvas and Magpie
+        run: .\runtime\node.exe tools/windows/test-canvas.mjs
