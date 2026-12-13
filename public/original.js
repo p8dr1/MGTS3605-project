@@ -472,29 +472,18 @@
 
     // 更新顶部 REA 状态机高亮
     function setREAState(activeState) {
-      const states = ["reason", "execute", "adapt"];
       const labels = {
         reason: "Reason: 课程规划",
         execute: "Execute: 分步板书",
         adapt: "Adapt: 打断响应"
       };
-      const colors = {
-        reason: { bg: "bg-violet-50", text: "text-violet-700", border: "border-violet-200", dot: "bg-violet-600 text-violet-600" },
-        execute: { bg: "bg-indigo-50", text: "text-indigo-700", border: "border-indigo-200", dot: "bg-indigo-600 text-indigo-600" },
-        adapt: { bg: "bg-amber-50", text: "text-amber-700", border: "border-amber-200", dot: "bg-amber-500 text-amber-500" }
-      };
-
-      states.forEach(st => {
+      ["reason", "execute", "adapt"].forEach(st => {
         const el = document.getElementById(`state-${st}`);
         if (!el) return;
-        if (st === activeState) {
-          const c = colors[st];
-          el.className = `rea-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all shadow-2xs border ${c.bg} ${c.text} ${c.border}`;
-          el.innerHTML = `<span class="relative w-2 h-2 rounded-full ${c.dot} status-pulse"></span><span>${labels[st]}</span>`;
-        } else {
-          el.className = "rea-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all text-slate-500";
-          el.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-300"></span><span>${labels[st]}</span>`;
-        }
+        el.className = `rea-pill${st === activeState ? " is-active" : ""}`;
+        el.title = labels[st];
+        el.setAttribute("aria-label", labels[st]);
+        el.innerHTML = "";
       });
     }
 
@@ -521,55 +510,30 @@
         });
 
         const unitCard = document.createElement("div");
-        unitCard.className = `rounded-xl border transition-all ${
-          isCurrentUnit 
-            ? "border-indigo-300 bg-indigo-50/40 shadow-2xs" 
-            : "border-slate-200/80 bg-white hover:border-slate-300"
-        }`;
+        unitCard.className = `hk-unit${isCurrentUnit ? " is-current" : ""}${unit.completed ? " is-done" : ""}`;
+        const displayTitle = String(unit.title).replace(/^\s*\d+\s*[.、．]\s*/, "");
+        const stageTips = { lecture: "白板讲解", learn: "深度拆解", practice: "随堂练习", test: "单元测评" };
 
         unitCard.innerHTML = `
-          <div onclick="selectUnit('${unit.id}')" class="p-3 flex items-center justify-between cursor-pointer">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="w-5 h-5 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                unit.completed 
-                  ? "bg-emerald-100 text-emerald-700" 
-                  : isCurrentUnit 
-                    ? "bg-indigo-600 text-white" 
-                    : "bg-slate-100 text-slate-600"
-              }">
-                ${unit.completed ? "✓" : unitIndex + 1}
-              </span>
-              <span class="text-xs font-semibold truncate ${isCurrentUnit ? "text-indigo-950" : "text-slate-700"}">
-                ${unit.title}
-              </span>
-            </div>
-            <i data-lucide="${isCurrentUnit ? 'chevron-down' : 'chevron-right'}" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+          <div onclick="selectUnit('${unit.id}')" class="hk-unit-row">
+            <span class="hk-unit-no">${unit.completed ? "✓" : unitIndex + 1}</span>
+            <span class="hk-unit-title">${displayTitle}</span>
           </div>
-
-          ${isCurrentUnit ? `
-            <div class="px-3 pb-3 pt-1 grid grid-cols-2 gap-1.5 border-t border-indigo-100/80">
-              ${stageKeys.map(sk => {
-                const isStageActive = isCurrentUnit && appState.activeStage === sk;
-                const isDone = unit.stages[sk];
-                return `
-                  <button onclick="switchStage('${sk}')" class="flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
-                    isStageActive 
-                      ? "bg-indigo-600 text-white shadow-2xs" 
-                      : "bg-white hover:bg-indigo-50 text-slate-700 border border-slate-200/70"
-                  }">
-                    <span class="flex items-center gap-1.5">
-                      <i data-lucide="${stageIcons[sk]}" class="w-3 h-3"></i>
-                      <span>${stageNames[sk]}</span>
-                    </span>
-                    <span class="w-1.5 h-1.5 rounded-full ${isStageActive ? 'bg-white' : isDone ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
-                  </button>
-                `;
-              }).join("")}
-            </div>
-          ` : ""}
         `;
         container.appendChild(unitCard);
       });
+
+      // 学习阶段：中栏标题栏里的带字分段按钮
+      const stageBar = document.getElementById("hkStageBar");
+      const activeUnit = course.units.find(u => u.id === appState.activeUnitId);
+      if (stageBar) {
+        const segKeys = ["lecture", "learn", "practice", "test"];
+        const segLabels = { lecture: "讲解", learn: "拆解", practice: "练习", test: "测评" };
+        const segTips = { lecture: "白板讲解", learn: "深度拆解", practice: "随堂练习", test: "单元测评" };
+        stageBar.innerHTML = activeUnit
+          ? segKeys.map(sk => `<button type="button" role="tab" aria-selected="${appState.activeStage === sk}" onclick="switchStage('${sk}')" title="${segTips[sk]}${activeUnit.stages[sk] ? " · 已完成" : ""}" class="hk-seg-btn${appState.activeStage === sk ? " is-active" : ""}${activeUnit.stages[sk] ? " is-done" : ""}">${segLabels[sk]}</button>`).join("")
+          : "";
+      }
 
       const pct = Math.round((doneStages / Math.max(1, totalStages)) * 100);
       document.getElementById("courseProgressText").textContent = `掌握度 ${pct}%`;
@@ -622,7 +586,7 @@
 
       container.innerHTML = prompts.map((q, idx) => `
         <button onclick="triggerQuickInterrupt('${q.replace(/'/g, "\\'")}')" class="text-left text-xs px-2.5 py-1.5 rounded-lg ${idx === 0 ? 'bg-amber-50/80 hover:bg-amber-100/80 text-amber-900 border border-amber-200/70' : 'bg-slate-100 hover:bg-slate-200/70 text-slate-700 border border-slate-200/70'} transition-colors truncate cursor-pointer">
-          ✋ “${q}”
+          ${q}
         </button>
       `).join("");
     }
@@ -704,15 +668,10 @@
       }
 
       card.innerHTML = `
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-[11px] font-bold tracking-wide text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-100">
-            ${step.tag}
-          </span>
-          <span class="text-[11px] font-mono text-slate-400">Step ${step.stepNumber}</span>
-        </div>
-        <h3 class="text-base sm:text-lg font-bold text-slate-900 mb-2">${step.title}</h3>
+        ${step.tag ? `<div class="hk-board-tag">${String(step.tag).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"})[c])}</div>` : ""}
+        <h3 class="text-base sm:text-lg font-bold text-slate-900 mb-2">${String(step.title).replace(/^\s*(?:[一二三四五六七八九十百]+|\d+)\s*[、.．](?!\d)\s*/, "")}</h3>
         <p id="typewriter-target-${step.stepNumber}" class="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-wrap typing-cursor"></p>
-        <div id="visual-container-${step.stepNumber}" class="opacity-0 transition-opacity duration-500">
+        <div id="visual-container-${step.stepNumber}">
           ${visualHtml}
         </div>
         ${step.researchEvidenceHtml || ""}
@@ -735,21 +694,11 @@
       }
     }
 
+    // 不再逐字打出：整段一次性显示，图解与公式同时出现
     function typewriteText(element, rawText, onComplete) {
-      let i = 0;
-      const speed = 16;
-      function tick() {
-        if(!element.isConnected)return;
-        if (i <= rawText.length) {
-          element.innerHTML = formatInlineMarkdown(rawText.slice(0, i));
-          i += 2;
-          setTimeout(tick, speed);
-        } else {
-          element.innerHTML = formatInlineMarkdown(rawText);
-          if (onComplete) onComplete();
-        }
-      }
-      tick();
+      if (!element || !element.isConnected) return;
+      element.innerHTML = formatInlineMarkdown(rawText);
+      if (onComplete) onComplete();
     }
 
     function formatInlineMarkdown(str) {
@@ -831,7 +780,11 @@
     }
 
     function updateStepIndicator() {
-      document.getElementById("stepIndicator").textContent = `板书进度 ${appState.renderedStepCount} / ${appState.steps.length}`;
+      const done = appState.renderedStepCount, total = appState.steps.length;
+      const indicator = document.getElementById("stepIndicator");
+      indicator.title = `板书进度 ${done} / ${total}`;
+      indicator.setAttribute("aria-label", indicator.title);
+      indicator.textContent = total ? `${done}/${total}` : "";
     }
 
     // ---------------------------------------------------------
@@ -845,33 +798,18 @@
     function insertAdaptBoardBlock(question, replyObj) {
       const board = document.getElementById("whiteboardContent");
       const block = document.createElement("div");
-      block.className = "board-block-enter rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-amber-50/95 to-orange-50/60 shadow-sm p-5 sm:p-6 relative";
+      block.className = "board-block-enter hk-adapt relative";
 
       block.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-          <span class="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500 text-white">
-            <i data-lucide="corner-down-right" class="w-3 h-3"></i>
-            ADAPT · 课堂打断补充板书
-          </span>
-          <span class="text-[11px] font-medium text-amber-800">针对提问：“${question.slice(0, 22)}${question.length > 22 ? '...' : ''}”</span>
-        </div>
-
+        <div class="hk-adapt-q" title="课堂追问"><i data-lucide="corner-down-right" class="w-3.5 h-3.5"></i><span>追问：${question.slice(0, 40)}${question.length > 40 ? '…' : ''}</span><button onclick="resumeMainLecture()" title="继续原课程讲解" aria-label="继续原课程讲解" class="hk-resume-btn">继续讲解<i data-lucide="chevron-right" class="w-3.5 h-3.5"></i></button></div>
         <h4 class="text-base font-bold text-slate-900 mb-2">${replyObj.boardTitle}</h4>
         <p class="text-xs sm:text-sm text-slate-700 leading-relaxed mb-3">${formatInlineMarkdown(replyObj.boardExplain)}</p>
 
         ${replyObj.formula ? `
-          <div class="p-3.5 rounded-xl bg-white/90 border border-amber-200/80 text-slate-900 overflow-x-auto text-center">
+          <div class="hk-formula overflow-x-auto text-center">
             $$${REAMath.normalizeFormula(replyObj.formula)}$$
           </div>
         ` : ""}
-
-        <div class="mt-4 pt-3 border-t border-amber-200/60 flex items-center justify-between">
-          <span class="text-[11px] text-amber-800">已结合当前板书完成解答</span>
-          <button onclick="resumeMainLecture()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors cursor-pointer">
-            <span>继续原课程讲解</span>
-            <i data-lucide="play" class="w-3 h-3 fill-current"></i>
-          </button>
-        </div>
       `;
 
       board.appendChild(block);
@@ -904,9 +842,6 @@
         div.className = "flex justify-end";
         div.innerHTML = `
           <div class="max-w-[85%] rounded-2xl rounded-tr-sm bg-amber-500 text-white px-3.5 py-2.5 text-xs shadow-2xs leading-relaxed">
-            <div class="text-[10px] font-bold opacity-85 mb-0.5 flex items-center gap-1">
-              <i data-lucide="hand" class="w-3 h-3"></i> 举手打断追问
-            </div>
             <div>${text}</div>
           </div>
         `;
@@ -915,9 +850,6 @@
         div.className = "flex justify-start";
         div.innerHTML = `
           <div class="max-w-[90%] rounded-2xl rounded-tl-sm bg-white border border-slate-200 text-slate-700 px-3.5 py-2.5 text-xs shadow-2xs leading-relaxed">
-            <div class="text-[10px] font-bold text-indigo-600 mb-1 flex items-center gap-1">
-              <i data-lucide="sparkles" class="w-3 h-3"></i> AI 老师响应
-            </div>
             <div class="msg-body ${isLoading ? 'text-slate-400 italic' : ''}">${formatInlineMarkdown(text)}</div>
           </div>
         `;

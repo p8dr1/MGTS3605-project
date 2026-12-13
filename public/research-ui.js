@@ -82,20 +82,24 @@ function renderResearchDetails(bubbleId, session) {
   const pending = session.evidence.filter((item) => item.status === "pending").length;
   const claims = session.claims.map((claim) => {
     const linked = claim.evidenceIds.map((id) => byId.get(id)).filter(Boolean);
-    return `<details class="research-claim"><summary><span class="claim-status claim-${escapeHTML(claim.status)}">${escapeHTML(researchClaimLabels[claim.status])}</span>${escapeHTML(claim.text)}</summary>${linked.length ? linked.map(researchEvidenceHtml).join("") : '<p class="research-evidence-snippet">没有可关联的证据；请把此观点视为尚未证明，而不是事实。</p>'}</details>`;
+    return `<details class="research-claim"><summary><span class="claim-status claim-${escapeHTML(claim.status)}" title="${escapeHTML(researchClaimLabels[claim.status])}"><span class="sr-only">${escapeHTML(researchClaimLabels[claim.status])}</span></span>${escapeHTML(claim.text)}</summary>${linked.length ? linked.map(researchEvidenceHtml).join("") : '<p class="research-evidence-snippet">没有可关联的证据；请把此观点视为尚未证明，而不是事实。</p>'}</details>`;
   }).join("");
   const operations = session.research.operations.map((operation) => `<div class="research-operation">${escapeHTML(researchOperationText(operation))}</div>`).join("");
   const gaps = session.research.gaps.length
     ? `<div class="research-log"><p class="font-semibold text-amber-800 mt-3">仍未查清 / 检索警示</p>${session.research.gaps.map((gap) => `<p class="research-operation">${escapeHTML(gap)}</p>`).join("")}</div>`
     : "";
-  detail.innerHTML = `<p class="research-answer-meta">${escapeHTML(researchScopeLabels[session.scope])} · ${session.research.usedWeb ? "已执行联网补充" : "本次未联网"} · ${session.evidence.length} 项证据${pending ? ` · ${pending} 项待采用` : ""}</p>${claims}<details class="research-log"><summary>查看实际调研记录（${session.research.operations.length} 步）</summary>${operations}</details>${gaps}${pending ? '<button type="button" class="evidence-review-action mt-3 bg-indigo-50 text-indigo-700 hover:bg-indigo-100" data-open-evidence-center>审核待采用证据</button>' : ""}`;
+  // 元信息合成一行灰字，点击展开实际调研记录
+  const metaParts = [`${session.evidence.length} 条来源`, `${session.research.operations.length} 步检索`];
+  if (pending) metaParts.push(`${pending} 条待审`);
+  if (session.research.usedWeb) metaParts.push("已联网");
+  detail.innerHTML = `${claims}<details class="research-log research-meta-line"><summary title="${escapeHTML(researchScopeLabels[session.scope])} · 展开实际调研记录">${metaParts.join(" · ")}</summary>${operations}</details>${gaps}${pending ? '<button type="button" class="evidence-review-action mt-3 bg-indigo-50 text-indigo-700 hover:bg-indigo-100" data-open-evidence-center>审核待采用证据</button>' : ""}`;
   body.appendChild(detail);
   detail.querySelector("[data-open-evidence-center]")?.addEventListener("click", openEvidenceCenter);
   lucide.createIcons();
 }
 
 renderConversation = function () {
-  el("chatHistoryList").innerHTML = `<div class="p-3 rounded-xl bg-indigo-50 text-xs text-indigo-900 leading-relaxed">当前课程：${escapeHTML(activeCourse.title)}。先选择检索范围，再提问；回答会区分观点、证据和未查清的部分。</div>`;
+  el("chatHistoryList").innerHTML = "";
   for (const message of activeCourse.conversations?.[appState.activeUnitId] || [])
     appendChatMessage(message.role, message.content);
   for (const session of (activeCourse.researchSessions || []).filter((item) => item.lesson === appState.activeUnitId)) {
@@ -153,9 +157,15 @@ const syncViewBeforeResearch = syncView;
 syncView = function () {
   syncViewBeforeResearch();
   const pending = (activeCourse?.evidenceCenter || []).filter((item) => item.status === "pending").length;
-  if (el("pendingEvidenceCount")) el("pendingEvidenceCount").textContent = `(${pending})`;
-  if (el("courseVersionBadge") && activeCourse)
-    el("courseVersionBadge").textContent = `版本 ${Number(activeCourse.version) || 1}${activeCourse.versionNote ? ` · ${activeCourse.versionNote}` : ""}`;
+  if (el("pendingEvidenceCount")) {
+    el("pendingEvidenceCount").textContent = pending ? String(pending) : "";
+    el("pendingEvidenceCount").hidden = !pending;
+  }
+  if (el("courseVersionBadge") && activeCourse) {
+    const version = Number(activeCourse.version) || 1;
+    el("courseVersionBadge").textContent = version > 1 ? `v${version}` : "";
+    el("courseVersionBadge").title = `版本 ${version}${activeCourse.versionNote ? ` · ${activeCourse.versionNote}` : ""}`;
+  }
 };
 
 function evidenceStatusLabel(status) {
@@ -355,7 +365,7 @@ createFromHome = async function () {
   if (pendingRequest) return;
   const button = el("homeCreateBtn");
   button.disabled = true;
-  button.textContent = "正在制定计划…";
+  button.classList.add("is-busy");
   el("homeCreateStatus").textContent = "先生成可编辑的调研计划。";
   el("topicInput").value = topic;
   try {
@@ -364,7 +374,7 @@ createFromHome = async function () {
     else if (result === "failed") el("homeCreateStatus").textContent = "未能制定调研计划，请查看错误提示并重试。";
   } finally {
     button.disabled = false;
-    button.textContent = "生成课程";
+    button.classList.remove("is-busy");
   }
 };
 

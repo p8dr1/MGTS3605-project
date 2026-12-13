@@ -369,17 +369,11 @@ insertAdaptBoardBlock = (question, r) => {
     block.appendChild(sources);
   }
 };
+// 当前 UI 的阅读模式：整段一次性显示，图解与公式同时出现。
 typewriteText = (element, text, done) => {
-  let i = 0;
-  const tick = () => {
-    if (!element.isConnected) return;
-    const len = String(text || "").length;
-    i = Math.min(len, i + 5);
-    element.innerHTML = formatInlineMarkdown(String(text || "").slice(0, i));
-    if (i < len) setTimeout(tick, 12);
-    else done?.();
-  };
-  tick();
+  if (!element || !element.isConnected) return;
+  element.innerHTML = formatInlineMarkdown(String(text || ""));
+  done?.();
 };
 function canvasSourceHtml(source) {
   const canvas = activeCourse?.canvas;
@@ -580,7 +574,7 @@ selectUnit = async (id, restore = false) => {
       history.replaceState(null, "", "/?" + new URLSearchParams({course:activeCourse.id,lesson:id}));
       restore = true;
     }
-    el("lessonTitle").textContent = l.title;
+    el("lessonTitle").textContent = String(l.title).replace(/^\s*\d+\s*[.、．](?!\d)\s*/, "");
     const state = activeCourse.study?.[id];
     appState.activeStage = restore ? state?.stage || "lecture" : "lecture";
     syncView();
@@ -1264,6 +1258,8 @@ window.addEventListener("DOMContentLoaded", async () => {
       serverMode.mode === "live"
         ? "服务端模型 · " + serverMode.model
         : "未配置模型 · 示范课";
+    el("apiModeBadge").title = el("apiModeLabel").textContent;
+    el("apiModeBadge").dataset.mode = serverMode.mode === "live" ? "live" : "demo";
     const params = new URLSearchParams(location.search);
     if (/^canvas-[1-9]\d{0,15}$/.test(params.get("course") || "") && params.has("lesson")) {
       await refreshCourseList();
@@ -1329,36 +1325,19 @@ function renderHomeCourses() {
         return (
           '<button data-open-course="' +
           c.id +
-          '" class="text-left bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:border-indigo-300 hover:shadow-md transition-all flex flex-col"><div class="h-24 w-full bg-gradient-to-br ' +
-          [
-            "from-indigo-50 to-violet-100",
-            "from-sky-50 to-indigo-100",
-            "from-emerald-50 to-teal-100",
-          ][i % 3] +
-          ' p-5 flex items-center justify-between"><span class="text-3xl text-indigo-500">' +
-          ["∑", "◇", "∫"][i % 3] +
-          '</span><span class="text-xs bg-white/80 rounded-full px-3 py-1 text-slate-600">' +
-          (c.canvas ? "Canvas 课程" : c.seedKey ? "内置示范课" : "我的课程") +
-          '</span></div><div class="p-5 flex-1 w-full"><h3 class="font-bold text-base text-slate-900 mb-2">' +
+          '" class="hk-course-card" title="' +
           escapeHTML(c.title) +
-          '</h3><p class="text-xs text-slate-500 mb-5 leading-relaxed">' +
+          '"><h3>' +
+          escapeHTML(c.title) +
+          '</h3><p class="hk-course-meta">' +
           (c.canvas ? c.canvas.fileCount + " 份课件" + (c.unitCount ? " · " + c.unitCount + " 课" : "") : c.unitCount +
-          " 个单元 · " +
-          (c.description
-            ? escapeHTML(c.description.slice(0, 90))
-            : "讲解、练习与一对一追问")) +
-          (c.canvas ? '</p><span class="text-xs text-indigo-600 font-semibold">选择课次 →</span></div></button>' :
-          '</p><div class="h-1 bg-slate-100 rounded-full overflow-hidden"><div class="h-full bg-indigo-500" style="width:' +
-          pct +
-          '%"></div></div><div class="flex justify-between text-xs mt-3"><span class="text-slate-400">学习进度 ' +
-          pct +
-          '%</span><span class="text-indigo-600 font-semibold">' +
-          (done ? "继续学习" : "进入课程") +
-          "</span></div></div></button>")
+          " 单元" + (pct ? " · 已学 " + pct + "%" : "")) +
+          "</p></button>"
         );
       })
       .join("") ||
     '<p class="text-slate-500">还没有课程，在上方创建你的第一门课程。</p>';
+  lucide.createIcons();
   el("homeCourseGrid")
     .querySelectorAll("[data-open-course]")
     .forEach((b) =>
@@ -1375,7 +1354,7 @@ async function createFromHome() {
   if (pendingRequest) return;
   const btn = el("homeCreateBtn");
   btn.disabled = true;
-  btn.textContent = "正在生成…";
+  btn.classList.add("is-busy");
   el("homeCreateStatus").textContent = "正在规划课程、编写讲解和练习，请稍候。";
   el("topicInput").value = topic;
   try {
@@ -1388,6 +1367,6 @@ async function createFromHome() {
         "未能创建课程，请查看错误提示并重试。";
   } finally {
     btn.disabled = false;
-    btn.textContent = "生成课程";
+    btn.classList.remove("is-busy");
   }
 }

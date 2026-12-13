@@ -36,7 +36,12 @@ async function start() {
 async function stop() {
   if (child && child.exitCode === null) {
     const exited = once(child, "exit");
-    execFileSync(path.join(system, "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], {stdio:"ignore"});
+    try {
+      execFileSync(path.join(system, "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], {stdio:"ignore"});
+    } catch (error) {
+      // The launcher can exit between the state check and taskkill; that is still a clean stop.
+      if (child.exitCode === null) throw error;
+    }
     await exited;
   }
   child = undefined;
