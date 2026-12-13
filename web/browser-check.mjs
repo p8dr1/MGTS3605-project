@@ -5,7 +5,8 @@ import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import {extname} from "node:path";
 import {Miniflare,convertV4MiniflareOptions} from "miniflare";
-const fixture=!process.argv[2];
+const httpsFixture=process.argv[2]==="--https-fixture";
+const fixture=!process.argv[2] || httpsFixture;
 const testKey="sk-magpie-key-"+crypto.randomUUID();
 const plan={objective:"理解边际贡献",steps:[{goal:"核对定义",query:"contribution margin",category:"direct"}]};
 const model="codex/web-test", title="边际贡献测试课";
@@ -37,7 +38,7 @@ const fake=createServer(async(req,res)=>{
     prompt.includes("仅回复 OK")?"OK":"由测试网关回答";
   res.end(JSON.stringify({choices:[{message:{content:answer,reasoning_content:testKey},finish_reason:"stop"}]}));
 });
-try {
+async function check() {
   if(fixture) {
     const types={".js":"text/javascript",".mjs":"text/javascript",".html":"text/html",".css":"text/css",".woff2":"font/woff2",".zip":"application/zip"};
     mf=new Miniflare(convertV4MiniflareOptions({
@@ -56,6 +57,7 @@ try {
       }
     }));
     target=(await mf.ready).origin;
+    if(httpsFixture)target="https://sjtuknow.hongxun1026.wang";
   } else {
     target=new URL(process.argv[2]).origin;
     assert.ok(["127.0.0.1","sjtuknow.hongxun1026.wang"].includes(new URL(target).hostname));
@@ -67,12 +69,24 @@ try {
   console.log(channel,browser.version(),fixture?"isolated search":target);
   const context=await browser.newContext({viewport:{width:1280,height:830}});
   const page=await context.newPage();
+  if(httpsFixture){
+    // Serve this build on the HTTPS origin in a disposable browser; never contact production.
+    await page.route(target+"/**",async route=>{
+      const u=new URL(route.request().url());
+      if(u.pathname==="/api/status")return route.fulfill({json:{mode:"demo"}});
+      if(u.pathname.startsWith("/api/"))return route.fulfill({json:[]});
+      const entry=await mf.dispatchFetch(u.href);
+      await route.fulfill({status:entry.status,headers:Object.fromEntries(entry.headers),body:Buffer.from(await entry.arrayBuffer())});
+    });
+  }
   if(target.startsWith("https:")){
     // Permission in this disposable browser context only.
     const cdp=await context.newCDPSession(page);
-    for(const permission of ["localNetworkAccess","loopbackNetwork","localNetwork"]){
-      await cdp.send("Browser.setPermission",{permission:{name:permission},setting:"granted",origin:target}).catch(()=>{});
-    }
+    const {targetInfo:{browserContextId}}=await cdp.send("Target.getTargetInfo");
+    assert.ok(browserContextId);
+    // Chrome splits loopback from LAN in recent versions. Never change the user's default profile.
+    const grant=name=>cdp.send("Browser.setPermission",{permission:{name},browserContextId,setting:"granted",origin:target});
+    await grant("loopback-network").catch(()=>grant("local-network-access"));
   }
   page.setDefaultTimeout(12000);
   page.on("pageerror",e=>errors.push(e.message));
@@ -109,6 +123,11 @@ try {
   await page.waitForFunction(()=>document.querySelector("#webMessage").innerText.includes("测试成功"));
   await page.click("#webEnable");
   assert.match(await label.textContent(),/Magpie/);
+  if(httpsFixture){
+    assert.equal(leak,false);assert.equal(postCount,1);
+    console.log("Passed HTTPS origin to loopback model discovery and test call");
+    return;
+  }
   await page.fill("#homeTopic","边际贡献");await page.click("#homeCreateBtn");
   try{await page.waitForSelector("#confirmPlanBtn");}catch(e){console.log((await page.locator("body").innerText()).slice(-420));throw e;}
   assert.equal(await page.inputValue("#researchPlanObjective"),plan.objective);
@@ -163,6 +182,7 @@ try {
   assert.ok(await page.evaluate(()=>{const m=document.querySelector(".settings-modal");return m.scrollWidth<=m.clientWidth+1;}));
   assert.deepEqual(errors,[]);
   console.log("Passed CORS, detection, local test, reasoning, chat, study Q&A, 429, no fallback, key isolation, API switch, reload, narrow screen");
-} finally {
+}
+try { await check(); } finally {
   await browser?.close();fake.closeAllConnections();fake.close();await mf?.dispose();
 }

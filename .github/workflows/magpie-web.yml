@@ -32,4 +32,7 @@ jobs:
         working-directory: web
         env:
           TEST_BROWSER: chrome
-        run: node browser-check.mjs
+        run: |
+          node browser-check.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node browser-check.mjs --https-fixture
