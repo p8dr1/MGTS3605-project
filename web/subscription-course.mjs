@@ -99,6 +99,12 @@ export async function subscriptionCourse({body,call,validate,save,event,progress
       research.lookup=index.trace;
       research.report=basis+"。"+summary;
       assignCourseSourceIds(generated,research.sources);
+      // The generic ranker keeps four links. In a one-unit course all the
+      // retrieved material belongs to that unit, including less lexical matches.
+      // Bind only server-issued IDs so the lesson sidebar and follow-ups agree.
+      if(generated?.units?.length===1 && generated.units[0]) {
+        generated.units[0].sourceIds=research.sources.map(source=>source.id);
+      }
     }
     const data=validate(generated,direct?null:research.sources);
     // Evidence, links and external assets must never come from the model.

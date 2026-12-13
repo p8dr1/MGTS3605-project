@@ -58,7 +58,9 @@ async function check() {
         if(req.headers.has("authorization") || req.url.includes(testKey) || req.headers.has("cookie")) {unwanted=true;return new Response(null,{status:403});}
         if(["kjs.mof.gov.cn","www.tup.tsinghua.edu.cn"].includes(u.hostname))
           return new Response("changed edition",{headers:{"Content-Type":"application/pdf"}});
-        if(u.hostname==="czj.sh.gov.cn")return new Response(null,{status:503});
+        if(u.hostname==="czj.sh.gov.cn")return withTextbooks
+          ? new Response("研究分析医院结余为零的业务量，采用单位边际贡献计算。保本点业务量＝固定成本÷单位边际贡献。",{headers:{"Content-Type":"text/html"}})
+          : new Response(null,{status:503});
         if(u.hostname==="openstax.org") {
           const content=u.pathname.includes("3-1-")?"Contribution margin is the amount a sale contributes after variable cost per unit.":"The break-even point is the dollar amount that covers variable and fixed costs.";
           return new Response(withTextbooks?content:"chapter unavailable",{headers:{"Content-Type":"text/html"}});
@@ -70,6 +72,12 @@ async function check() {
         }
         if(u.hostname!=="html.duckduckgo.com"){unwanted=true;return new Response(null,{status:403});}
         webCalls++;
+        if(withTextbooks){
+          const word=u.searchParams.get("q");
+          if(!["边际贡献","保本销量"].includes(word))return new Response("");
+          const path=word==="边际贡献"?"margin":"volume";
+          return new Response('<a class="result__a" href="https://example.edu/'+path+'">'+word+'</a><a class="result__snippet">'+word+'属于管理会计本量利分析的一部分。需要核对价格、固定成本、销量和单位变动成本。</a>',{headers:{"Content-Type":"text/html"}});
+        }
         if(u.searchParams.get("q")!=="contribution margin")return new Response("");
         return new Response('<a class="result__a" href="https://example.edu/test">Contribution margin</a><a class="result__snippet">Contribution margin is revenue less variable costs.</a>',{headers:{"Content-Type":"text/html"}});
       }
@@ -193,9 +201,13 @@ async function check() {
     await page.waitForFunction(n=>document.querySelectorAll("#homeCourseGrid [data-open-course]").length>n,oldCount);
     const auto=await page.evaluate(async()=>request("/courses/"+document.querySelector("#homeCourseGrid [data-open-course]").dataset.openCourse));
     assert.equal(postCount,4);
-    assert.equal(auto.research.sources.length,2);
-    assert.equal(auto.research.toolUsage.tool_fetch,2);
-    assert.ok(auto.research.sources.every(s=>s.siteName==="OpenStax" && s.verification==="excerpt"));
+    assert.equal(auto.research.sources.length,5);
+    assert.equal(auto.research.toolUsage.tool_fetch,3);
+    assert.equal(auto.research.sources.filter(s=>s.siteName==="OpenStax" && s.verification==="excerpt").length,2);
+    assert.deepEqual(auto.units[0].sourceIds,auto.research.sources.map(s=>s.id));
+    await page.locator('[data-open-course="'+auto.id+'"]').click();
+    await page.waitForFunction(()=>document.querySelectorAll("#courseOutlineContainer .unit-source-link").length===5);
+    await page.evaluate(()=>showCourseHome());
     assert.deepEqual(auto.research.queries,["边际贡献","保本销量"]);
     assert.equal(externalRequests.slice(from).filter(u=>u.includes("kjs.mof.gov.cn")).length,1);
     assert.ok(externalRequests.slice(from).every(u=>!decodeURIComponent(u).includes("私有例题")&&!u.includes("2400")));
