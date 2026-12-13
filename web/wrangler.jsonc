@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sjtuknow",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "dev": { "host": "127.0.0.1" },
+  "observability": { "enabled": false },
+  "assets": { "directory": "./site", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none" },
+  "routes": [{ "pattern": "sjtuknow.hongxun1026.wang", "custom_domain": true }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "StudyRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StudyRoom"] }]
+}

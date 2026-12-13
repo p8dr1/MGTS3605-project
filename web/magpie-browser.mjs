@@ -69,3 +69,46 @@ export function gateway(port, key) {
     }
   };
 }
+
+// A tab never serializes the session or accepts a network destination from a task.
+export function runAction(path, body, complete, signal) {
+  return new Promise((resolve,reject)=>{
+    if(signal.aborted) return reject(Error("模型配置已切换。"));
+    const socket=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/api/magpie/session");
+    const active=new AbortController();
+    let count=0;
+    const changed=()=>stop(Error("模型配置已切换，本次任务已停止。"));
+    const timeout=setTimeout(()=>stop(Error("连接学习助手超时，请检查网络。")),20000);
+    const lifetime=setTimeout(()=>stop(Error("本次任务超时，请重新尝试。")),13*60000);
+    function stop(error,data) {
+      if(active.signal.aborted)return;
+      clearTimeout(timeout);clearTimeout(lifetime);
+      signal.removeEventListener("abort",changed);
+      active.abort();
+      if(socket.readyState<2)socket.close();
+      if(error)reject(error);
+      else resolve(data);
+    }
+    signal.addEventListener("abort",changed,{once:true});
+    socket.onopen=()=>{
+      clearTimeout(timeout);
+      socket.send(JSON.stringify({type:"start",path,body:body||{}}));
+    };
+    socket.onerror=socket.onclose=()=>stop(Error("订阅连接已断开，请检查网络并刷新网页。未切换到付费 API。"));
+    socket.onmessage=async event=>{
+      if(active.signal.aborted)return;
+      try {
+        const msg=JSON.parse(event.data);
+        if(msg.type==="result") {
+          if(!msg.ok) return stop(Error(msg.data?.error||"当前任务未完成。"));
+          return stop(null,msg.data);
+        }
+        if(msg.type!=="call" || msg.id!==++count || count>16 || typeof msg.json!=="boolean")throw Error("订阅任务格式不正确。");
+        const text=await complete(msg.messages,msg.json,active.signal);
+        if(!active.signal.aborted)socket.send(JSON.stringify({type:"answer",id:msg.id,text}));
+      } catch(e) {
+        stop(e instanceof SyntaxError ? Error("未收到有效的任务内容。") : e);
+      }
+    };
+  });
+}

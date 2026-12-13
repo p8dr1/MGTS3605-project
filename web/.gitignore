@@ -1,0 +1,13 @@
+.wrangler/
+.dev.vars*
+node_modules/
+site/
+generated/
+*.log
+*.pid
+*.out
+.env*
+*.tmp
+
+.playwright-cli/
+output/
