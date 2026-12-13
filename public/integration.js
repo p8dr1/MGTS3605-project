@@ -725,7 +725,12 @@ function openResearchSources() {
   dialog(
     '<h3 class="font-bold mb-2">参考资料 <span class="text-sm text-slate-500">' +
       sources.length +
-      ' 项</span></h3><p class="research-source-intro">S 编号为网络资料，点击可访问原网站；Canvas 本地资料仅通过本课程固定版本入口查看，可核对摘录和页码，历史不可用时不会替换为最新文件；M 编号为资料切片编号（不是页码），旧课程仍兼容 P 编号；可核对文件名、章节、独立页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p><div class="research-source-list">' +
+      ' 项</span></h3>' +
+      (activeCourse.research?.summaryOnly && activeCourse.research.report
+        ? '<h4 class="text-sm font-semibold mt-3">调研摘要</h4><p class="research-source-intro whitespace-pre-wrap">' +
+          escapeHTML(activeCourse.research.report) + '</p><p class="text-xs text-slate-500 mb-3">以下为检索时返回的摘要。请打开原网页核对关键结论。</p>'
+        : '<p class="research-source-intro">S 编号为网络资料，点击可访问原网站；Canvas 本地资料仅通过本课程固定版本入口查看，可核对摘录和页码，历史不可用时不会替换为最新文件；M 编号为资料切片编号（不是页码），旧课程仍兼容 P 编号；可核对文件名、章节、独立页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p>') +
+      '<div class="research-source-list">' +
       items +
       "</div>",
   );

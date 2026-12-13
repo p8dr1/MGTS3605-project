@@ -692,7 +692,7 @@
         visualHtml = `
           <div class="my-4 p-4 rounded-xl bg-slate-900 text-slate-50 shadow-inner overflow-x-auto">
             <div class="text-[10px] font-mono uppercase tracking-wider text-indigo-300 mb-1">${step.calloutLabel || "Core Mathematical Formulation"}</div>
-            <div class="text-base sm:text-lg text-center py-1">$$${REAMath.normalizeFormula(step.formula)}$$</div>
+            <div class="board-formula text-base sm:text-lg text-center py-1">$$${REAMath.normalizeFormula(step.formula)}$$</div>
           </div>
           <div class="flex items-start gap-2.5 p-3.5 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs text-indigo-950 leading-relaxed">
             <i data-lucide="lightbulb" class="w-4 h-4 text-indigo-600 shrink-0 mt-0.5"></i>
@@ -772,6 +772,16 @@
     function renderMathInContainer(el) {
       if (window.renderMathInElement) {
         try {
+          for (const box of el.querySelectorAll(".board-formula")) {
+            if (box.childElementCount) continue;
+            const raw = box.textContent.trim();
+            // Split plain parallel equations only. A LaTeX \; is spacing.
+            if (/^\$\$[^\\{}$]*[；;][^\\{}$]*\$\$$/.test(raw)) {
+              const equations = raw.slice(2, -2).split(/[；;]/).map(s => s.trim()).filter(Boolean);
+              if (equations.length > 1 && equations.every(s => /[=＝]/.test(s)))
+                box.textContent = equations.map(s => "$$" + s + "$$").join("\n");
+            }
+          }
           renderMathInElement(el, {
             delimiters: [
               { left: "\\[", right: "\\]", display: true },
@@ -870,7 +880,7 @@
         <p class="text-xs sm:text-sm text-slate-700 leading-relaxed mb-3">${formatInlineMarkdown(replyObj.boardExplain)}</p>
 
         ${replyObj.formula ? `
-          <div class="p-3.5 rounded-xl bg-white/90 border border-amber-200/80 text-slate-900 overflow-x-auto text-center">
+          <div class="board-formula p-3.5 rounded-xl bg-white/90 border border-amber-200/80 text-slate-900 overflow-x-auto text-center">
             $$${REAMath.normalizeFormula(replyObj.formula)}$$
           </div>
         ` : ""}

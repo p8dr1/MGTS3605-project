@@ -33,7 +33,7 @@ let search=read(repo+"course-search-agent.mjs");
 search=search.slice(search.indexOf("const DEFAULT_USER_AGENT"),search.indexOf("function normalizedUrl("))+
   'export async function readSource() { return ""; }\n';
 search=search.replaceAll('signal: AbortSignal.timeout(', 'redirect: "error", signal: AbortSignal.timeout(');
-save("generated/course-search-agent.mjs",search);
+save("generated/course-search-agent.mjs",search+"\nexport {readLimited};\n");
 let original=read(repo+"server.mjs");
 function part(start,end) {
   const a=original.indexOf(start), b=original.indexOf(end,a+1);
@@ -42,7 +42,7 @@ function part(start,end) {
 }
 // Reuse the GitHub course handlers and validation. All mutable state is scoped to one room/request.
 const core = [
-  'import {directCourse} from "../direct-course.mjs";',
+  'import {subscriptionCourse} from "../subscription-course.mjs";',
   part("import { reaAction", "import { createMagpie"),
   part("import { callModel", "import { createSettings"),
   part("import { blankCourse","import { createPdfWorkflow"),
@@ -60,7 +60,7 @@ const core = [
   part('const schemas =','async function body(req)').replace('if (selected.magpie) await verifyGateway(selected.port);','if (selected.browserCall) return selected.browserCall(messages,json);'),
   part('const researchLlm =', 'const mime ='),
   part('      if (\n        req.method === "GET" &&\n        parts[3]', '      if (url.pathname === "/api/status")'),
-  'if(config.browserCall && url.pathname==="/api/courses" && req.method==="POST" && b.modelOnly===true) return directCourse({body:b,call:llm,validate,save,event,progress:updateCourseGeneration});',
+  'if(config.browserCall && url.pathname==="/api/courses" && req.method==="POST") return subscriptionCourse({body:b,call:llm,validate,save,event,progress:updateCourseGeneration,assignCourseSourceIds,searchConfig});',
   part('      if (url.pathname === "/api/history")', '    let relative = decodeURIComponent').trimEnd().slice(0,-1),
   '}',
 ].join("\n").replaceAll("启用 Magpie 订阅或配置 API 模型","配置本次会话的 API 模型").replaceAll("正在写入本地课程库","正在保存课程").replaceAll("本机原文匹配","原文匹配");
@@ -112,26 +112,19 @@ js=js.replace('const visualControls = stage === "lecture" && !course.readOnlySna
 save("site/integration.js",js);
 const researchUI=read(repo+"public/research-ui.js")
   .replaceAll("多轮搜索、打开网页、保存证据","检索网页摘要、保存证据")
-  .replace('  el("confirmPlanBtn").addEventListener',`
-  if(serverMode?.magpie) {
-    const button=document.createElement("button");
-    button.type="button";button.id="modelOnlyBtn";
-    button.className="plan-review-action border border-slate-300 text-slate-700";
-    button.textContent="仅用订阅模型生成";
-    button.addEventListener("click",createCourseWithConfirmedPlan);
-    const group=el("confirmPlanBtn").parentElement;
-    group.append(button);
-    const note=document.createElement("p");
-    note.className="settings-help mt-2";
-    note.textContent="仅用订阅模型生成会跳过网页检索，按上方目标和所选方向编写课程。内容未经联网核验。";
-    group.after(note);
-  }
-  el("confirmPlanBtn").addEventListener`)
+  .replace('const result = await request("/research-plans", "POST", { title });',
+    'const result = serverMode?.magpie ? quickResearchPlan(title) : await request("/research-plans", "POST", { title });')
+  .replace('  el("confirmPlanBtn").addEventListener', '  if(serverMode?.magpie) addSubscriptionActions(title);\n  el("confirmPlanBtn").addEventListener')
+  .replace('el("homeCreateStatus").textContent = "正在制定计划', 'el("homeCreateStatus").textContent = serverMode?.magpie ? "" : "正在制定计划')
+  .replace('if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "failed"',
+    'if(serverMode?.magpie){task.plan=plan;task.title=title;task.provider=subscriptionSearchLabel;}\n      if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "failed"')
+  .replace('pollGenerationTask(task, progressId), 200','pollGenerationTask(task, progressId), 950')
+  .replace('pollGenerationTask(task, id), 700','pollGenerationTask(task, id), 1400')
   .replace('function createCourseWithConfirmedPlan() {','function createCourseWithConfirmedPlan(event) {\n  const modelOnly=event?.currentTarget?.id==="modelOnlyBtn";\n  if(modelOnly && !serverMode?.magpie)return showToast("请先启用 Magpie 订阅");')
   .replace('const key = `course:', 'const key = `course:${modelOnly?"direct":"web"}:')
   .replace('{ title, plan, progressId, draftId:', '{ title, plan, progressId, ...(modelOnly?{modelOnly:true}:{}), draftId:');
-if(!researchUI.includes("modelOnly:true") || !researchUI.includes("modelOnlyBtn"))throw Error("Missing direct generation controls");
-save("site/research-ui.js",researchUI);
+if(!researchUI.includes("modelOnly:true") || !researchUI.includes("quickResearchPlan(title)") || !researchUI.includes("addSubscriptionActions(title)"))throw Error("Missing direct generation controls");
+save("site/research-ui.js",read("course-planner.js")+"\n"+researchUI);
 save("site/canvas-ui.js",read(repo+"public/canvas-ui.js").replace('scopeId===null?library():showImportedCourse()', 'scopeId===null?library().then(()=>{ $("library").hidden=true; return openWork("demo",false); }):showImportedCourse()').replaceAll("本机原文匹配","示例原文匹配"));
 save("site/calendar.js",read(repo+"public/calendar.js").replace("导入一门 Canvas 课程后，作业会出现在这里。","请在桌面版使用 Canvas 同步作业与截止日期。网页版与桌面版的学习空间彼此独立。"));
 rmSync("site/canvas-import.js");

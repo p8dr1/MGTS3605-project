@@ -10,7 +10,7 @@ const fixture=!process.argv[2] || httpsFixture;
 const testKey="sk-magpie-key-"+crypto.randomUUID();
 const plan={objective:"理解边际贡献",steps:[{goal:"核对定义",query:"contribution margin",category:"direct"}]};
 const model="codex/web-test", title="边际贡献测试课";
-const course={title,description:"本量利分析",units:[{title:"基础",sourceIds:["S1"],lessons:[{title:"定义",slides:[{title:"定义",bullets:["边际贡献等于销售收入减去变动成本。"],narration:"用边际贡献分析方案。"}],quiz:[]}]}]};
+const course={title,description:"本量利分析",researchSummary:"摘要给出了边际贡献的定义。",units:[{title:"基础",sourceIds:["S999"],lessons:[{title:"定义",slides:[{title:"定义",bullets:["边际贡献等于销售收入减去变动成本。"],narration:"用边际贡献分析方案。"}],quiz:[]}]}]};
 let mf,browser,target,code=200,leak=false,unwanted=false,postCount=0,webCalls=0,preflight=0;
 const calls=[],errors=[];
 const fake=createServer(async(req,res)=>{
@@ -51,8 +51,16 @@ async function check() {
         catch {return new Response(null,{status:404});}
       }},
       outboundService:async req=>{
-        if(new URL(req.url).hostname!=="html.duckduckgo.com" || req.headers.has("authorization")) {unwanted=true;return new Response(null,{status:403});}
+        const u=new URL(req.url);
+        if(req.headers.has("authorization") || req.url.includes(testKey)) {unwanted=true;return new Response(null,{status:403});}
+        if(u.hostname==="en.wikipedia.org" && u.pathname==="/w/api.php") {
+          const topic=u.searchParams.get("gsrsearch");
+          return Response.json({query:{pages:[{ns:0,title:"Inventory",extract:"Not the requested topic. ".repeat(12)},
+            {ns:0,title:"Break-even point",extract:"Break-even point in economics and accounting. ".repeat(7)}].filter(p=>topic==="Break-even point" || p.title==="Inventory")}});
+        }
+        if(u.hostname!=="html.duckduckgo.com"){unwanted=true;return new Response(null,{status:403});}
         webCalls++;
+        if(u.searchParams.get("q")!=="contribution margin")return new Response("");
         return new Response('<a class="result__a" href="https://example.edu/test">边际贡献</a><a class="result__snippet">边际贡献是销售收入与变动成本的差额。适用于本量利分析。</a>',{headers:{"Content-Type":"text/html"}});
       }
     }));
@@ -130,23 +138,48 @@ async function check() {
   }
   await page.fill("#homeTopic","边际贡献");await page.click("#homeCreateBtn");
   try{await page.waitForSelector("#confirmPlanBtn");}catch(e){console.log((await page.locator("body").innerText()).slice(-420));throw e;}
-  assert.equal(await page.inputValue("#researchPlanObjective"),plan.objective);
+  assert.equal(await page.inputValue("#researchPlanObjective"),"边际贡献");
+  assert.equal(await page.inputValue("[data-plan-query]"),"边际贡献");
+  assert.equal(postCount,1);assert.equal(webCalls,0);
   if(fixture){
+    await page.click("#refinePlanBtn");
+    await page.waitForFunction(()=>document.querySelector("[data-plan-query]").value==="contribution margin");
+    assert.equal(webCalls,0);assert.equal(postCount,2);
+    await page.click("#addPlanStepBtn");
+    await page.locator("[data-plan-query]").last().fill("Break-even point");
     await page.click("#confirmPlanBtn");
     try{await page.waitForFunction(t=>document.querySelector("#homeCourseGrid").innerText.includes(t),title);}
     catch(e){console.log((await page.locator("body").innerText()).slice(-460));throw e;}
     assert.ok(webCalls>0);
     const saved=await page.evaluate(async title=>{const list=await request("/courses?view=cards");return request("/courses/"+list.find(c=>c.title===title).id);},title);
     assert.equal(saved.units[0].lessons[0].title,"定义");assert.equal(saved.research.sources[0].url,"https://example.edu/test");
-    console.log("Passed planned research, two model rounds, real course validation, citations and saving");
+    assert.equal(postCount,3);
+    assert.equal(saved.research.sources.length,2);
+    assert.equal(saved.research.sources[1].url,"https://en.wikipedia.org/wiki/Break-even_point");
+    assert.equal(saved.research.toolUsage.tool_fetch,0);
+    assert.equal(saved.research.sourceContentVerified,false);
+    assert.ok(saved.research.report.includes(course.researchSummary));
+    assert.ok(!saved.units[0].sourceIds.includes("S999"));
+    assert.ok(!JSON.stringify(calls.at(-1)).includes("Not the requested topic"));
+    await page.locator('[data-open-course="'+saved.id+'"]').click();
+    await page.waitForFunction(id=>activeCourse?.id===id,saved.id);
+    await page.click("#researchSourcesBtn");
+    assert.ok((await page.innerText("#workModal")).includes(course.researchSummary));
+    assert.equal(await page.locator('#workModal a[href="https://en.wikipedia.org/wiki/Break-even_point"]').count(),1);
+    await page.keyboard.press("Escape");
+    await page.evaluate(()=>showCourseHome());
+    console.log("Passed local plan, optional AI refinement, indexed fallback, one model round for report and course, citations and saving");
+    await assert.rejects(page.evaluate(()=>request("/courses","POST",{title:"test",plan:{objective:"test",steps:[{goal:"test",query:"missing"}]}})),/未找到可用摘要/);
+    assert.equal(postCount,3);
     await page.fill("#homeTopic","边际贡献的例子");
     await page.click("#homeCreateBtn");
     await page.waitForSelector("#confirmPlanBtn");
   }
-  const searchBefore=webCalls;
+  const searchBefore=webCalls,modelBefore=postCount;
   await page.click("#modelOnlyBtn");
   await page.waitForFunction(()=>document.querySelector("#homeCourseGrid").innerText.includes("未联网核验"));
   assert.equal(webCalls,searchBefore);
+  assert.equal(postCount,modelBefore+1);
   const direct=await page.evaluate(async()=>{
     const cards=await request("/courses?view=cards");
     return request("/courses/"+cards.find(c=>c.directOnly).id);
@@ -178,6 +211,26 @@ async function check() {
   await page.waitForFunction(()=>document.querySelector("#apiModeLabel").textContent.includes("配置模型"));
   await page.click("#apiModeBadge");await page.click("#useMagpie");
   assert.equal(await page.inputValue("#gatewayKey"),"");assert.ok(await page.isDisabled("#webEnable"));
+  await page.click(".settings-close");
+  for (const width of [320,390,1366]) {
+    await page.setViewportSize({width,height:810});
+    const widths=await page.evaluate(async()=>{
+      const card=document.createElement("div");
+      card.style.width=Math.min(innerWidth-106,516)+"px";
+      document.body.append(card);
+      for(const formula of ["单位边际贡献 = 单价 − 单位变动成本；保本销量 = 每月固定成本 ÷ 单位边际贡献","当月利润 = 实际销量 × 单位边际贡献 − 每月固定成本 = 180 × 20 − 2400 = 1200 元","a=\\frac{1}{2}\\;b=2"]){
+        const box=document.createElement("div");
+        box.className="board-formula";box.textContent="$$"+formula+"$$";card.append(box);
+      }
+      renderMathInContainer(card);renderMathInContainer(card);
+      await document.fonts.ready;
+      const sizes=[...card.querySelectorAll(".katex-display")].map(n=>[n.clientWidth,n.scrollWidth]);
+      card.remove();return sizes;
+    });
+    assert.equal(widths.length,4);
+    assert.ok(widths.every(([w,s])=>w>0 && s<=w+1),JSON.stringify(widths));
+  }
+  await page.click("#apiModeBadge");
   await page.setViewportSize({width:375,height:720});
   assert.ok(await page.evaluate(()=>{const m=document.querySelector(".settings-modal");return m.scrollWidth<=m.clientWidth+1;}));
   assert.deepEqual(errors,[]);

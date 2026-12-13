@@ -148,12 +148,16 @@ async function executeWebResearch({ plan, config, search, read, operations, maxS
       }
     }
     const completedSearches = settled.filter((result) => result.status === "fulfilled").length;
-    onProgress?.({ phase: "research", stage: "本轮检索完成，正在读取候选网页", detail: `${completedSearches}/${steps.length} 个检索方向已返回 · ${candidates.length} 个候选来源` });
+    const summariesOnly = config.fetchPages === false;
+    onProgress?.({ phase: "research", stage: summariesOnly ? "正在筛选检索摘要" : "本轮检索完成，正在读取候选网页", detail: `${completedSearches}/${steps.length} 个检索方向已返回 · ${candidates.length} 个候选来源` });
     candidates.sort((a, b) => sourceQuality(b) - sourceQuality(a));
     const readable = candidates.slice(0, Math.min(4, maxSources));
     for (const [sourceIndex, source] of readable.entries()) {
-      onProgress?.({ phase: "research", stage: "正在读取网页原文", detail: `候选网页 ${sourceIndex + 1}/${readable.length} · ${source.title}` });
-      try {
+      if (summariesOnly) {
+        source.verification = source.snippet ? "snippet" : "failed";
+        operations.push({ type: "snippet", status: source.snippet ? "completed" : "failed", title: source.title, url: source.url, characters: source.snippet.length });
+      } else try {
+        onProgress?.({ phase: "research", stage: "正在读取网页原文", detail: `候选网页 ${sourceIndex + 1}/${readable.length} · ${source.title}` });
         source.content = clean(await readFn(source), config.excerptChars || 6000);
         source.verification = source.content ? "full-text" : "snippet";
         operations.push({ type: "open", status: "completed", title: source.title, url: source.url, characters: source.content.length });
