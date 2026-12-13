@@ -560,387 +560,236 @@
 </head>
 <body data-view="home" class="h-screen flex flex-col overflow-hidden select-none sm:select-auto">
 
-  <!-- ==================== 顶部全局导航栏 + REA 状态机监视器 ==================== -->
-  <header class="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between shrink-0 z-20 shadow-2xs">
-    <div class="flex items-center gap-3">
-      <!-- 移动端侧边栏切换 -->
-      <button id="mobileMenuBtn" onclick="toggleMobileSidebar()" class="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100">
-        <i data-lucide="menu" class="w-5 h-5"></i>
-      </button>
-      
-      <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold shadow-xs">
-          <i data-lucide="sparkles" class="w-4 h-4"></i>
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="font-bold text-slate-900 tracking-tight text-base">HyperKnow</span>
-            <span id="reaHeaderBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">REA 学习工作台</span>
-          </div>
-          <p class="text-[11px] text-slate-500 hidden sm:block">你想学什么，都可以把它变成一门 1对1 AI Course</p>
-        </div>
-      </div>
-    </div>
+<!-- ==================== UI 视觉重构与重点自动加粗补丁 v2 ==================== -->
+<style>
+  /* 1. 严格区分左、中、右三栏的视觉层次 */
+  #leftSidebar {
+    background-color: #f1f5f9 !important;
+    border-right: 1px solid #cbd5e1 !important;
+  }
+  #leftSidebar > div:first-child {
+    background-color: rgba(226, 232, 240, 0.55) !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+  }
+  #whiteboardScrollArea {
+    background-color: #f8fafc !important;
+    background-image: radial-gradient(#cbd5e1 1px, transparent 1px) !important;
+    background-size: 24px 24px !important;
+  }
+  #rightSidebar {
+    background-color: #f5f5f4 !important;
+    border-left: 1px solid #d6d3d1 !important;
+  }
+  #rightSidebar > div:first-child,
+  #rightSidebar form {
+    background-color: #fafaf9 !important;
+  }
 
-    <!-- 中央 REA Agent 实时状态指示器 -->
-    <div class="hidden md:flex items-center bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 gap-1" id="reaStateBar">
-      <div id="state-reason" class="rea-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all text-slate-500">
-        <span class="w-2 h-2 rounded-full bg-slate-400"></span>
-        <span>Reason: 课程规划</span>
-      </div>
-      <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400"></i>
-      <div id="state-execute" class="rea-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all bg-white text-indigo-700 shadow-2xs border border-indigo-100">
-        <span class="relative w-2 h-2 rounded-full bg-indigo-600 text-indigo-600 status-pulse"></span>
-        <span>Execute: 分步板书</span>
-      </div>
-      <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400"></i>
-      <div id="state-adapt" class="rea-pill flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all text-slate-500">
-        <span class="w-2 h-2 rounded-full bg-slate-400"></span>
-        <span>Adapt: 打断响应</span>
-      </div>
-    </div>
+  /* 2. 压缩左侧冗长的 R1~R12 来源标签，告别占屏 */
+  .unit-source-links {
+    gap: 6px !important;
+    padding: 4px 10px 10px !important;
+  }
+  .unit-source-link {
+    min-width: auto !important;
+    min-height: 24px !important;
+    padding: 2px 8px !important;
+    border-radius: 6px !important;
+    background-color: #e2e8f0 !important;
+    color: #334155 !important;
+    font-size: 11px !important;
+  }
+  .unit-source-link:hover {
+    background-color: #cbd5e1 !important;
+    color: #0f172a !important;
+    text-decoration: none !important;
+  }
 
-    <!-- 右侧模式切换与快捷操作 -->
-    <div class="flex items-center gap-2">
-      <button onclick="openApiModal()" id="apiModeBadge" aria-label="查看服务端模型与 PDF 教材配置" title="查看服务端模型与 PDF 教材配置" class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer">
-        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-        <span id="apiModeLabel">内置零消耗演示 (Mock)</span>
-        <i data-lucide="settings-2" class="w-3.5 h-3.5 ml-0.5"></i>
-      </button>
+  /* 3. 中央白板卡片：增强层次感、留白与阅读重点 */
+  #whiteboardContent > div {
+    background-color: #ffffff !important;
+    border: 1px solid #e2e8f0 !important;
+    border-left: 4px solid #4338ca !important;
+    border-radius: 14px !important;
+    box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.06) !important;
+    padding: 24px 28px !important;
+  }
+  #whiteboardContent h3,
+  #whiteboardContent h2 {
+    color: #0f172a !important;
+    letter-spacing: -0.01em;
+  }
+  #whiteboardContent p,
+  #whiteboardContent li {
+    color: #334155 !important;
+    line-height: 1.85 !important;
+    font-size: 14.5px !important;
+  }
+  #whiteboardContent p + p {
+    margin-top: 0.85em !important;
+  }
 
-      <!-- 移动端右侧问答抽屉切换 -->
-      <button onclick="toggleMobileChat()" class="xl:hidden p-2 rounded-xl bg-indigo-50 text-indigo-600 hover:bg-indigo-100 relative">
-        <i data-lucide="message-square-plus" class="w-5 h-5"></i>
-      </button>
-    </div>
-  </header>
+  /* 自动加粗的三种视觉层级 */
+  .auto-bold-key {
+    color: #0f172a !important;
+    font-weight: 700 !important;
+    background: linear-gradient(180deg, transparent 65%, #e0e7ff 65%);
+    padding: 0 2px;
+    border-radius: 2px;
+  }
+  .auto-bold-lead {
+    color: #1e1b4b !important;
+    font-weight: 700 !important;
+    background-color: #eef2ff;
+    padding: 1px 6px;
+    margin-right: 4px;
+    border-radius: 5px;
+  }
+  .auto-quote-term {
+    color: #0f172a !important;
+    font-weight: 600 !important;
+  }
 
-  <main id="courseHome" class="flex-1 overflow-y-auto bg-slate-50">
-    <div class="max-w-6xl mx-auto px-5 sm:px-10 py-10">
-      <div class="mb-8"><p class="text-xs font-bold tracking-widest text-indigo-500 mb-2">YOUR LEARNING SPACE</p><h1 class="text-3xl font-bold text-slate-900">每一次好奇，都值得学懂。</h1><p class="mt-3 text-slate-500 text-sm">创建一门新课程，或者回到上一次的探索。</p></div>
-      <section class="bg-white rounded-2xl border border-indigo-100 p-6 shadow-sm mb-10">
-        <h2 class="text-lg font-bold mb-3">创建课程</h2><label for="homeTopic" class="text-sm text-slate-500">告诉老师你想学什么，以及你的基础和学习目标</label>
-        <textarea id="homeTopic" rows="3" class="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm outline-none focus:border-indigo-400" placeholder="例如：微分几何入门。我学过高等数学，想用几何直觉理解曲率与曲面，分为三个单元。"></textarea>
-        <div class="mt-4 flex flex-wrap gap-4 items-center justify-between">
-          <button type="button" id="openCanvasImport" aria-haspopup="dialog" class="inline-flex px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">从Canvas导入</button>
-          <button id="homeCreateBtn" onclick="createFromHome()" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">生成课程</button>
-        </div>
-        <p id="homeCreateStatus" role="status" class="text-xs text-slate-500"></p>
-        <div id="courseGenerationProgress" class="course-generation-progress" data-status="running" hidden role="status" aria-live="polite" aria-atomic="true">
-          <div class="course-generation-heading"><span class="course-generation-spinner" aria-hidden="true"></span><strong id="courseGenerationStage">正在准备课程生成</strong><span id="courseGenerationStep">阶段 1/5</span></div>
-          <ol class="course-generation-steps" aria-label="课程生成阶段">
-            <li class="course-generation-step" data-course-generation-step="1"><span>1</span>网页调研</li>
-            <li class="course-generation-step" data-course-generation-step="2"><span>2</span>整理报告</li>
-            <li class="course-generation-step" data-course-generation-step="3"><span>3</span>生成课程</li>
-            <li class="course-generation-step" data-course-generation-step="4"><span>4</span>校验引用</li>
-            <li class="course-generation-step" data-course-generation-step="5"><span>5</span>保存课程</li>
-          </ol>
-          <p id="courseGenerationDetail" class="course-generation-detail">开始后会显示后端实际执行的阶段。</p>
-        </div>
-      </section>
-      <div class="flex items-center justify-between mb-5"><h2 class="text-xl font-bold">已创建课程 <span id="homeCourseCount" class="text-sm text-slate-400 font-normal"></span></h2><a class="text-sm text-indigo-700 font-semibold" href="/calendar.html">学习日历 →</a></div>
-      <div id="homeCourseGrid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5"></div>
-    </div>
-  </main>
-  <!-- ==================== 主三栏工作区 ==================== -->
-  <div id="courseWorkspace" hidden class="flex-1 flex overflow-hidden relative">
-    
-    <!-- ==================== 左侧栏：Craft Courses 课程搭建与普适课程切换 ==================== -->
-    <aside id="leftSidebar" class="fixed inset-y-14 left-0 z-30 w-80 bg-white border-r border-slate-200 flex flex-col transform -translate-x-full lg:translate-x-0 lg:static transition-transform duration-200 ease-out shrink-0">
-      
-      <!-- 建课与通识课切换区 -->
-      <div class="p-4 border-b border-slate-100 bg-slate-50/70">
-        <button onclick="showCourseHome()" class="text-xs text-indigo-600 mb-3">‹ 返回全部课程</button>
-        <a id="canvasLessonDirectory" class="text-xs text-indigo-600 mb-3 ml-2" hidden>课次与课件</a>
-        <h2 id="currentCourseName" class="text-sm font-bold text-slate-800 leading-relaxed"></h2>
-        <p id="courseVersionBadge" class="text-[11px] text-slate-500 mt-1"></p>
-        <div class="flex flex-wrap gap-3 text-xs text-indigo-600 mt-3">
-          <button type="button" id="researchSourcesBtn" onclick="openResearchSources()" class="research-sources-trigger" aria-haspopup="dialog" title="查看本课程检索到的全部参考资料">
-            <i data-lucide="link-2" class="w-3.5 h-3.5"></i>
-            <span>参考资料</span>
-            <span id="researchSourceCount" class="text-slate-400"></span>
-          </button>
-          <button type="button" onclick="openEvidenceCenter()" class="research-sources-trigger" title="查看待采用证据与研究记录">
-            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
-            <span>研究证据</span>
-            <span id="pendingEvidenceCount" class="text-slate-400">(0)</span>
-          </button>
-          <button onclick="openMaterials()">课程资料</button>
-          <button onclick="openNotes()">课堂笔记</button>
-          <button onclick="openReview()">错题记录</button>
-          <button onclick="regenerateUnit()">重生成本单元</button>
-        </div>
-      </div>
-      <div id="courseBuilder" hidden class="p-4 border-b border-slate-100 bg-slate-50/70">
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <i data-lucide="book-open-check" class="w-3.5 h-3.5 text-indigo-600"></i>
-            Craft Courses 课程搭建
-          </span>
-          <span class="text-[11px] text-indigo-600 font-semibold" id="courseProgressText">掌握度 30%</span>
-        </div>
+  /* 4. 右侧助手区：彻底统一为深青绿色系，消除亮橙色撞色 */
+  #chatHistoryList {
+    background-color: #f5f5f4 !important;
+  }
+  #chatHistoryList > div {
+    line-height: 1.75 !important;
+    font-size: 13px !important;
+    color: #292524 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+  /* 统一右侧顶部图标底色与用户提问气泡 */
+  #rightSidebar .bg-amber-100 {
+    background-color: #ccfbf1 !important;
+    color: #0f766e !important;
+  }
+  #chatHistoryList .bg-amber-500,
+  #chatHistoryList .bg-amber-600,
+  #chatHistoryList .bg-orange-500,
+  #chatHistoryList .bg-orange-600 {
+    background-color: #0f766e !important;
+    color: #ffffff !important;
+  }
+  .research-action {
+    min-height: 34px !important;
+    padding: 5px 8px !important;
+    border-radius: 8px !important;
+    background-color: #ffffff !important;
+    border-color: #e7e5e4 !important;
+    color: #44403c !important;
+    font-weight: 500;
+  }
+  .research-action:hover {
+    background-color: #f0fdfa !important;
+    border-color: #99f6e4 !important;
+    color: #0f766e !important;
+  }
+  #sendInterruptBtn {
+    background-color: #0f766e !important;
+  }
+  #sendInterruptBtn:hover {
+    background-color: #115e59 !important;
+  }
+</style>
 
-        <!-- 进度条 -->
-        <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mb-3">
-          <div id="courseProgressBar" class="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 rounded-full transition-all duration-500" style="width: 30%"></div>
-        </div>
+<script>
+  // 升级版重点自动加粗：支持“关键词：”、段首分类引导词（如第三类/常见误区）与引号内短概念
+  (function () {
+    const LEAD_RE = /^(\s*)(第[一二三四五六七八九十\d]+[类点条步个项阶段部分](?:[^，。；：、\s]{0,6})|核心结论|主要观点|常见误区|适用边界|关键结论|需要注意的是)/;
+    const COLON_RE = /^(\s*[^：:\n]{2,14}[：:])([\s\S]*)/;
+    const QUOTE_RE = /(“[^”]{2,16}”|「[^」]{2,16}」)/g;
 
-        <!-- 三门内置跨学科通识演示课切换 Pills -->
-        <div class="mb-3">
-          <div class="text-[11px] font-medium text-slate-400 mb-1.5">内置全学科通识示范课（0 Token 即点即讲）：</div>
-          <div class="grid grid-cols-3 gap-1.5" id="presetCoursePills">
-            <button onclick="switchPresetCourse('economics')" id="pill-economics" class="px-2 py-1.5 rounded-xl text-[11px] font-semibold bg-indigo-600 text-white shadow-2xs transition-all cursor-pointer truncate">
-              ☕ 经济学直觉
-            </button>
-            <button onclick="switchPresetCourse('gametheory')" id="pill-gametheory" class="px-2 py-1.5 rounded-xl text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition-all cursor-pointer truncate">
-              🎲 博弈与内卷
-            </button>
-            <button onclick="switchPresetCourse('learning')" id="pill-learning" class="px-2 py-1.5 rounded-xl text-[11px] font-medium bg-white text-slate-600 border border-slate-200 hover:bg-slate-100 transition-all cursor-pointer truncate">
-              🧠 费曼学习法
-            </button>
-          </div>
-        </div>
+    function enhanceTextNode(node, isFirstText) {
+      const text = node.textContent;
+      if (!text || !text.trim()) return;
 
-        <!-- 自定义输入新主题 -->
-        <div class="space-y-2 pt-2 border-t border-slate-200/70"><select id="savedCourses" onchange="loadSavedCourse(this.value)" class="w-full text-xs p-2 rounded-xl border border-slate-200" aria-label="已保存的课程"></select><div class="flex gap-2"><button onclick="openNotes()" class="text-xs text-indigo-600">课堂笔记</button><button onclick="openReview()" class="text-xs text-indigo-600">错题记录</button><button onclick="regenerateUnit()" class="text-xs text-indigo-600">重生成本单元</button></div>
-          <div class="relative">
-            <input 
-              type="text" 
-              id="topicInput" 
-              value="经济学直觉：为什么咖啡店第二杯半价？"
-              placeholder="想学什么？输入任意主题..."
-              class="w-full pl-3 pr-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 text-slate-800 shadow-2xs"
-            />
-          </div>
-          <div class="flex gap-1.5">
-            <button onclick="handleCraftCourse()" id="craftBtn" class="flex-1 py-2 px-3 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer">
-              <i data-lucide="wand-2" class="w-3.5 h-3.5"></i>
-              <span>生成新课程路径 (Reason)</span>
-            </button>
-            <button onclick="openMaterials()" title="追加新资料到原课程" class="p-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl transition-colors cursor-pointer">
-              <i data-lucide="file-plus-2" class="w-4 h-4"></i>
-            </button>
-          </div>
-        </div>
-      </div>
+      const frag = document.createDocumentFragment();
+      let rest = text;
 
-      <!-- 5 单元课程大纲与四阶段学习路径 (Lecture / Learn / Practice / Test) -->
-      <div class="flex-1 overflow-y-auto p-3 space-y-2" id="courseOutlineContainer">
-        <!-- 由 JS 动态渲染 -->
-      </div>
+      if (isFirstText) {
+        const colonMatch = rest.match(COLON_RE);
+        if (colonMatch) {
+          const strong = document.createElement('strong');
+          strong.className = 'auto-bold-key';
+          strong.textContent = colonMatch[1];
+          frag.appendChild(strong);
+          rest = colonMatch[2];
+        } else {
+          const leadMatch = rest.match(LEAD_RE);
+          if (leadMatch) {
+            if (leadMatch[1]) frag.appendChild(document.createTextNode(leadMatch[1]));
+            const badge = document.createElement('strong');
+            badge.className = 'auto-bold-lead';
+            badge.textContent = leadMatch[2];
+            frag.appendChild(badge);
+            rest = rest.slice(leadMatch[0].length);
+          }
+        }
+      }
 
-      <!-- 底部提示 -->
-      <div class="p-3 border-t border-slate-100 bg-slate-50/80 text-[11px] text-slate-500 flex items-center justify-between">
-        <span>本地保存 · 上传资料辅助讲解</span>
-        <span class="font-mono text-slate-400">REA v2.0</span>
-      </div>
-    </aside>
+      // 将 2~16 字的中文引号核心概念加粗（跳过过长整句）
+      let lastIndex = 0;
+      let hasQuote = false;
+      QUOTE_RE.lastIndex = 0;
+      let m;
+      while ((m = QUOTE_RE.exec(rest)) !== null) {
+        hasQuote = true;
+        if (m.index > lastIndex) {
+          frag.appendChild(document.createTextNode(rest.slice(lastIndex, m.index)));
+        }
+        const span = document.createElement('span');
+        span.className = 'auto-quote-term';
+        span.textContent = m[1];
+        frag.appendChild(span);
+        lastIndex = m.index + m[0].length;
+      }
 
-    <!-- ==================== 中央主区：Whiteboard 动态白板 / 随堂测验区 ==================== -->
-    <main class="flex-1 flex flex-col min-w-0 bg-slate-50 relative overflow-hidden">
-      
-      <!-- 白板顶部面包屑与导出按钮 -->
-      <div class="h-12 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between shrink-0 z-10">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="px-2 py-0.5 text-[11px] font-bold rounded-md bg-indigo-600 text-white shrink-0" id="stageBadge">LECTURE · 白板讲解</span>
-          <h1 class="text-sm font-bold text-slate-800 truncate" id="lessonTitle">第 2 单元：边际效用递减与第二杯半价的秘密</h1>
-        </div>
+      if (frag.childNodes.length === 0 && !hasQuote) return;
+      if (lastIndex < rest.length) {
+        frag.appendChild(document.createTextNode(rest.slice(lastIndex)));
+      }
+      node.parentNode.replaceChild(frag, node);
+    }
 
-        <div class="flex items-center gap-2 shrink-0">
-          <span id="stepIndicator" class="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200/70">
-            板书进度 1 / 3
-          </span>
-          <button onclick="exportMarkdown()" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 transition-all shadow-2xs cursor-pointer">
-            <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-600"></i>
-            <span>导出板书笔记 (.md)</span>
-          </button>
-        </div>
-      </div>
+    function highlightKeyTerms(root) {
+      if (!root) return;
+      const targets = root.querySelectorAll('p, li');
+      targets.forEach((el) => {
+        if (
+          el.dataset.boldEnhanced ||
+          el.closest('.katex, code, pre, button, a, summary') ||
+          el.querySelector('.katex')
+        ) {
+          return;
+        }
+        const childNodes = Array.from(el.childNodes);
+        let handledFirst = false;
+        childNodes.forEach((node) => {
+          if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
+            enhanceTextNode(node, !handledFirst);
+            handledFirst = true;
+          }
+        });
+        el.dataset.boldEnhanced = '1';
+      });
+    }
 
-      <!-- 打断状态横幅（仅在 Adapt 打断激活时显示） -->
-      <div id="interruptBanner" class="hidden bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 z-10 shadow-2xs">
-        <div class="flex items-center gap-2 text-amber-900 text-xs font-medium">
-          <span class="flex h-2.5 w-2.5 relative">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
-          </span>
-          <span><strong>Adapt 模式已触发：</strong>主线板书已暂停，AI 老师正在结合当前板书上下文解答你的追问...</span>
-        </div>
-        <button onclick="resumeMainLecture()" class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors cursor-pointer">
-          <span>继续原课程讲解</span>
-          <i data-lucide="play" class="w-3 h-3 fill-current"></i>
-        </button>
-      </div>
+    const observer = new MutationObserver(() => {
+      highlightKeyTerms(document.getElementById('whiteboardContent'));
+      highlightKeyTerms(document.getElementById('chatHistoryList'));
+    });
 
-      <!-- 核心内容画布：点阵白板视图 -->
-      <div id="whiteboardScrollArea" class="flex-1 overflow-y-auto dot-grid-canvas p-4 sm:p-8 scroll-smooth">
-        <div id="whiteboardContent" class="max-w-3xl mx-auto space-y-6 pb-24">
-          <!-- 动态板书卡片将逐个追加到这里 -->
-        </div>
-      </div>
-
-      <!-- Practice / Test 互动测验视图 -->
-      <div id="quizArea" class="hidden flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-8">
-        <div class="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8">
-          <div class="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
-            <div>
-              <span id="quizTag" class="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-md">PRACTICE · 随堂巩固</span>
-              <h2 id="quizHeading" class="text-lg font-bold text-slate-900 mt-2">随堂检验：本节核心概念应用</h2>
-            </div>
-            <button onclick="switchStage('lecture')" class="text-xs font-medium text-slate-600 hover:text-indigo-600 flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
-              <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
-              返回白板讲解
-            </button>
-          </div>
-          <div id="quizBody" class="space-y-6"></div>
-        </div>
-      </div>
-
-      <!-- 底部白板讲课悬浮控制台 (Playback & TTS Controls) -->
-      <div id="whiteboardControls" class="bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 z-10 shadow-2xs">
-        
-        <!-- 左侧播放控制 -->
-        <div class="flex items-center gap-2">
-          <button onclick="togglePlayPause()" id="playPauseBtn" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer">
-            <i data-lucide="pause" class="w-3.5 h-3.5" id="playPauseIcon"></i>
-            <span id="playPauseText">暂停讲解</span>
-          </button>
-
-          <button onclick="stepForwardBoard()" id="nextStepBtn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer">
-            <span>下一步板书</span>
-            <i data-lucide="step-forward" class="w-3.5 h-3.5"></i>
-          </button>
-
-          <button onclick="replayBoard()" title="清空并重新演绎本节板书" class="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer">
-            <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
-          </button>
-        </div>
-
-        <!-- 右侧语音朗读 (TTS) 与语速控制 -->
-        <div class="flex items-center gap-2">
-          <button onclick="toggleTTS()" id="ttsBtn" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer">
-            <i data-lucide="volume-x" class="w-3.5 h-3.5 text-slate-400" id="ttsIcon"></i>
-            <span id="ttsText">语音讲解: 关</span>
-          </button>
-
-          <select id="ttsRateSelect" onchange="updateTTSRate()" class="text-xs font-mono bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 focus:outline-none">
-            <option value="1.0">1.0x</option>
-            <option value="1.25" selected>1.25x</option>
-            <option value="1.5">1.5x</option>
-          </select>
-        </div>
-      </div>
-    </main>
-
-    <!-- ==================== 右侧栏：随时打断追问 (Adapt) 与互动记录 ==================== -->
-    <aside id="rightSidebar" class="fixed inset-y-14 right-0 z-30 w-80 sm:w-96 bg-white border-l border-slate-200 flex flex-col transform translate-x-full xl:translate-x-0 xl:static transition-transform duration-200 ease-out shrink-0">
-      
-      <!-- 顶部标题栏 -->
-      <div class="p-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-        <div class="flex items-center gap-2">
-          <span class="w-6 h-6 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
-            <i data-lucide="hand" class="w-3.5 h-3.5"></i>
-          </span>
-          <div>
-            <h2 class="text-xs font-bold text-slate-800">学习研究助手 · 证据级回答</h2>
-            <p class="text-[11px] text-slate-500">先查课程与教材，确有必要时才联网补充</p>
-          </div>
-        </div>
-        <button onclick="toggleMobileChat()" class="xl:hidden p-1.5 text-slate-400 hover:text-slate-600">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
-      </div>
-
-      <div class="px-3.5 py-2.5 border-b border-slate-100 bg-white">
-        <div class="research-action-grid" aria-label="研究操作">
-          <button type="button" class="research-action" onclick="startGuidedResearch('verify')"><i data-lucide="scan-search" class="w-3.5 h-3.5"></i>查证这段内容</button>
-          <button type="button" class="research-action" onclick="startGuidedResearch('supplement')"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>补充最新资料</button>
-          <button type="button" class="research-action" onclick="startGuidedResearch('counterexample')"><i data-lucide="split" class="w-3.5 h-3.5"></i>寻找相反观点</button>
-          <button type="button" class="research-action" onclick="startGuidedResearch('case')"><i data-lucide="briefcase-business" class="w-3.5 h-3.5"></i>找一个具体案例</button>
-          <button type="button" class="research-action" onclick="startGuidedResearch('reexplain')"><i data-lucide="book-open" class="w-3.5 h-3.5"></i>换资料重新讲解</button>
-          <button type="button" class="research-action" onclick="focusResearchQuestion()"><i data-lucide="message-circle-question" class="w-3.5 h-3.5"></i>根据疑问研究</button>
-        </div>
-      </div>
-
-      <!-- 互动历史消息流 -->
-      <div id="chatHistoryList" class="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-50/30">
-        <!-- 初始系统引导卡片 -->
-        <div class="bg-indigo-50/70 border border-indigo-100 rounded-xl p-3 text-xs text-slate-700 leading-relaxed">
-          <div class="font-semibold text-indigo-800 mb-1 flex items-center gap-1.5">
-            <i data-lucide="bot" class="w-3.5 h-3.5"></i>
-            <span>1对1 AI 导师已就绪</span>
-          </div>
-          <span id="welcomeChatDesc">我正在白板上为你分步拆解<strong>《经济学直觉：为什么咖啡店第二杯半价？》</strong>。听讲时任何地方有疑问，随时点击下方问题或自己打字打断我，我会沿着当前板书继续讲解！</span>
-        </div>
-      </div>
-
-      <!-- 快捷打断追问建议气泡（随当前课程动态更新） -->
-      <div class="px-3.5 pt-2.5 pb-1.5 border-t border-slate-100 bg-white">
-        <div class="text-[11px] font-medium text-slate-400 mb-1.5 flex items-center gap-1">
-          <i data-lucide="zap" class="w-3 h-3 text-amber-500"></i>
-          <span>点击提问，补充当前板书：</span>
-        </div>
-        <div class="flex flex-col gap-1.5" id="quickPromptsContainer">
-          <!-- 由 JS 根据当前课程动态填充 -->
-        </div>
-      </div>
-
-      <!-- 底部打断输入表单 -->
-      <form onsubmit="handleInterruptSubmit(event)" class="p-3 bg-white border-t border-slate-100">
-        <label for="researchScope" class="block text-[11px] font-semibold text-slate-500 mb-1.5">检索范围</label>
-        <select id="researchScope" class="research-scope-select" onchange="updateResearchScopeHint()">
-          <option value="course">仅根据本课程回答</option>
-          <option value="textbook">查百炼 PDF 教材后回答</option>
-          <option value="web">智能联网补充（证据不足时搜索）</option>
-          <option value="web_force">始终联网核查（仅发送检索式）</option>
-        </select>
-        <p id="researchScopeHint" class="text-[10px] leading-4 text-slate-500 my-2">不联网，只使用当前课程和已采用证据。</p>
-        <div class="relative flex items-end gap-2 bg-slate-100/90 border border-slate-200 rounded-2xl p-1.5 focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
-          <textarea 
-            id="interruptInput" 
-            rows="2"
-            placeholder="输入疑问；助手会按你选择的范围查证并回答..."
-            onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); handleInterruptSubmit(event);}"
-            class="flex-1 bg-transparent text-xs text-slate-800 placeholder-slate-400 px-2 py-1.5 resize-none focus:outline-none"
-          ></textarea>
-          <button type="submit" id="sendInterruptBtn" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs shrink-0 transition-all cursor-pointer">
-            <i data-lucide="search-check" class="w-3.5 h-3.5"></i>
-            <span>研究并回答</span>
-          </button>
-        </div>
-      </form>
-    </aside>
-  </div>
-
-<dialog id="canvasImportDialog" aria-labelledby="canvasImportTitle">
-  <header><h2 id="canvasImportTitle">选择 Canvas 课程</h2><button id="canvasUnbind" type="button" hidden>解除绑定</button><button id="canvasImportClose" type="button" aria-label="关闭导入">×</button></header>
-  <section id="canvasBindingStep" hidden>
-    <p>连接上海交通大学 Canvas 后，可以选择要导入的课程和课件。</p>
-    <button type="button" id="canvasBind">连接 Canvas</button>
-    <form id="canvasTokenForm" hidden autocomplete="off">
-      <label for="canvasAccessToken">Canvas API 访问令牌</label>
-      <input id="canvasAccessToken" type="password" required maxlength="8000" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="canvasTokenHelp" placeholder="粘贴访问令牌">
-      <p id="canvasTokenHelp">创建访问令牌的路径：账户 → 设置 → 允许融入使用的外部软件 → 创建新访问许可证。<br><a href="https://oc.sjtu.edu.cn/profile/settings" target="_blank" rel="noopener noreferrer">打开交大 Canvas 账户设置 ↗</a></p>
-      <button type="submit" id="canvasVerify">验证并连接</button>
-    </form>
-  </section>
-  <section id="canvasCourseStep">
-    <input id="canvasCourseSearch" type="search" aria-label="搜索课程" placeholder="搜索课程名称或代码">
-    <p id="canvasTermHeading" hidden></p>
-    <div id="canvasCourseChoices" class="import-scroll"></div>
-  </section>
-  <section id="canvasFileStep" hidden>
-    <p id="canvasImportName"></p>
-    <div id="canvasFileControls" hidden><label><input id="canvasAllFiles" type="checkbox"> 全选课件</label><span id="canvasSelectedCount"></span></div>
-    <div id="canvasFileChoices" class="import-scroll"></div>
-  </section>
-  <p id="canvasImportStatus" role="status" aria-live="polite"></p>
-  <footer><button type="button" id="canvasImportBack" hidden>返回课程列表</button><button type="button" id="canvasImportRetry" hidden>重新加载</button><button type="button" id="canvasImportConfirm" hidden>确认导入</button></footer>
-  <div id="canvasOtherTerms" hidden>
-    <label id="canvasTermPicker" hidden>选择学期<select id="canvasTermSelect"></select></label>
-    <button type="button" id="canvasTermToggle" aria-expanded="false" aria-controls="canvasTermPicker">其他学期</button>
-  </div>
-</dialog>
-<div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"><div class="bg-white rounded-2xl p-6 max-w-lg w-full shadow-xl"><button onclick="closeApiModal()" class="float-right">✕</button><h3 class="font-bold mb-4">服务端模型配置</h3><p id="serverStatus" class="text-sm leading-relaxed"></p><p class="text-xs text-slate-500 mt-4">密钥由服务器 .env 读取，不保存在浏览器。修改配置后重启服务。</p></div></div><div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div><dialog id="workModal" class="rounded-2xl p-6 max-w-3xl w-full shadow-xl border border-slate-200"></dialog><script src="/math-utils.js"></script><script src="/content-utils.js"></script><script src="/original.js"></script><script src="/integration.js"></script><script src="/research-ui.js"></script><script type="module" src="/canvas-import.js"></script>
+    window.addEventListener('DOMContentLoaded', () => {
+      const wb = document.getElementById('whiteboardContent');
+      const chat = document.getElementById('chatHistoryList');
+      if (wb) observer.observe(wb, { childList: true, subtree: true });
+      if (chat) observer.observe(chat, { childList: true, subtree: true });
+      highlightKeyTerms(wb);
+      highlightKeyTerms(chat);
+    });
+  })();
+</script>
 </body>
 </html>
