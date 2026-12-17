@@ -98,9 +98,14 @@ try {
   await start();
   await checkFixtureCredential(true);
   assert.equal((await api("canvas/courses"))[0].id,"42");
-  assert.equal((await api("canvas/course-files/42")).files[0].name,"抽样 讲义.pdf");
-  const imported = await api("canvas/import-course",{courseId:"42",selectedFileIds:["7"]});
-  assert.deepEqual([imported.fileCount,imported.lessonCount,imported.assignmentCount],[1,1,1]);
+  const files = (await api("canvas/course-files/42")).files;
+  assert.deepEqual(files.map(f => f.id), ["7","8","10"]);
+  assert.equal(files[0].name,"抽样 讲义.pdf");
+  assert(!JSON.stringify(files).includes("fixture-only"));
+  const imported = await api("canvas/import-course",{courseId:"42",selectedFileIds:["8","7"]});
+  assert.deepEqual([imported.fileCount,imported.lessonCount,imported.assignmentCount],[2,2,1]);
+  const lookups = await readFile(path.join(data,"file-list-reads"),"utf8");
+  assert.equal(lookups.trim().split(/\s+/).length,2, "One catalog for the picker and one for the entire import");
   assert((await api("courses")).some(course=>course.id===imported.id));
   const work = await api("canvas/course-work",{courseId:"42"});
   const resource = "canvas/source/"+work.assignments[0].contextId+"/7?section=0";
