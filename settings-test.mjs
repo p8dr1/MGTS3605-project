@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import vm from "node:vm";
-import { createSettings, checkSettingsRequest } from "./settings.mjs";
+import { createSettings, checkSettingsRequest, createApiSession } from "./settings.mjs";
 
 const fixtureEnv = () => ({ LLM_API_KEY: "old-private-key", LLM_MODEL: "old-model", LLM_BASE_URL: "https://api.deepseek.com", ALIBABA_CLOUD_ACCESS_KEY_ID: "old-access-id", ALIBABA_CLOUD_ACCESS_KEY_SECRET: "old-access-secret", BAILIAN_WORKSPACE_ID: "legacy-workspace" });
 test("Settings save atomically, retain blank credentials, clear overrides and apply only after restart", async () => {
@@ -103,8 +103,9 @@ test("Provider migration, CRUD, key isolation and startup selection preserve ind
     const fresh = fixtureEnv();
     const next = createSettings(dir, fresh);
     const source = await readFile(new URL('./public/integration.js', import.meta.url), 'utf8');
-    assert.match(source, /data-provider-delete/);
-    assert.match(source, /取消编辑/);
+    assert.doesNotMatch(source, /data-provider-delete|取消编辑/);
+    assert.match(source, /id="useApi"/);
+    assert.match(source, /id="useMagpie"/);
     assert.equal(fresh.LLM_PROTOCOL, "responses");
     assert.equal(fresh.LLM_API_KEY, "relay-private");
     assert.equal(fresh.RESEARCH_WRITER_MODEL, "writer-a");
@@ -179,57 +180,46 @@ test("Settings HTTP save does not call providers and restart applies model, sear
   } finally { await stop(); await rm(dir, { recursive: true, force: true }); }
 });
 
-test("Settings UI renders all service groups without returning credentials and saves with explicit clear operations", async () => {
-  const html = await readFile(new URL("./public/index.html", import.meta.url), "utf8");
-  const script = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
-  assert.match(html, /模型与服务配置/);
-  assert.match(html, /settings-modal/);
-  const begin = script.indexOf("let settingsFormState =");
-  const end = script.indexOf('window.addEventListener("DOMContentLoaded"', begin);
-  const elements = { settingsForm: { innerHTML: "", querySelectorAll: () => [] }, apiModeLabel: {}, apiModal: { classList: { contains: () => false, add() {} } }, settingsMessage: {}, providerMessage: {}, saveSettingsBtn: { disabled: false, isConnected: true } };
-  const calls = [];
-  const context = { window: { addEventListener() {} }, serverMode: { mode: 'demo', model: 'old' }, el: (id) => elements[id], escapeHTML: (v) => String(v).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;"), fetch: async (url, opts) => { calls.push({ url, opts }); return { ok: true, json: async () => context.responseState || {} }; } };
-  vm.createContext(context);
-  vm.runInContext(script.slice(begin, end), context);
-  const state = { values: { LLM_BASE_URL: "https://api.deepseek.com", LLM_MODEL: "deepseek-flash", RESEARCH_PLANNER_MODEL: "", RESEARCH_WRITER_MODEL: "", CONTENT_EXTRACTOR_MODEL: "", SEARCH_PROVIDER: "deepseek", COURSE_SEARCH_ENABLED: true, SEARCH_FETCH_PAGES: true, WORKSPACE_ID: "" }, secrets: {}, restartRequired: false };
-  context.renderSettingsForm(state);
-  const providerState = { ...state, profiles: [{ id: "one", name: '<script>provider</script>', protocol: 'responses', model: 'model-a', hasKey: true, baseURL: 'https://relay.example/v1', models: {} }, { id: 'two', name: 'Other', protocol: 'anthropic-messages', model: 'claude-fixture', hasKey: false, baseURL: 'https://relay-two.example', models: {} }], activeProfileId: 'one', runningProfile: { name: 'Running' } };
-  const cards = context.renderProviderManager(providerState);
-  assert.match(cards, /OpenAI Responses/); assert.match(cards, /Anthropic Messages/);
-  assert.match(cards, /data-provider-edit="one"/); assert.match(cards, /data-provider-select="two"/);
-  assert.match(cards, /&lt;script>/); assert.doesNotMatch(cards, /<script>/);
-  const callsBeforeProvider = calls.length;
-  context.responseState = providerState;
-  await context.providerOperation({ action: 'select', id: 'two' });
-  assert.equal(JSON.parse(calls[callsBeforeProvider].opts.body).provider.id, 'two');
-  const rendered = elements.settingsForm.innerHTML;
-  assert.match(rendered, /模型供应商/); assert.match(rendered, /搜索服务配置/); assert.match(rendered, /百炼 PDF 配置/);
-  assert.equal((rendered.match(/type="password"/g) || []).length, 5);
-  assert.doesNotMatch(rendered, /type="password"[^>]*value=/);
-  assert.match(rendered, /data-setting-clear/);
-  assert.match(rendered, /重启后生效/);
-  await context.settingsRequest("POST", { values: {} });
-  assert.equal(calls[0].opts.headers["X-HyperKnow-Settings"], "1");
-  assert.equal(calls[0].opts.headers["Content-Type"], "application/json");
-  assert.doesNotMatch(script.slice(begin, end), /localStorage/);
-  const secretInput = { value: "new-private-ui-key", dataset: { settingSecret: "LLM_API_KEY" } };
-  elements.settingsForm.querySelectorAll = (selector) => ({
-    '[data-setting-value]': [{ value: "new-model", dataset: { settingValue: "LLM_MODEL" } }],
-    '[data-setting-boolean]': [{ checked: true, dataset: { settingBoolean: "COURSE_SEARCH_ENABLED" } }],
-    '[data-setting-secret]': [secretInput],
-    '[data-setting-clear]:checked': [{ dataset: { settingClear: "TAVILY_API_KEY" } }],
-    'input[type="password"]': [secretInput],
-  }[selector] || []);
-  context.responseState = { ...state, restartRequired: true };
-  await context.saveServiceSettings({ preventDefault() {} });
-  const saved = JSON.parse(calls.at(-1).opts.body);
-  assert.equal(saved.secrets.LLM_API_KEY, "new-private-ui-key");
-  assert.deepEqual(saved.clearSecrets, ["TAVILY_API_KEY"]);
-  assert.match(elements.apiModeLabel.textContent, /待重启/);
-  assert.doesNotMatch(elements.settingsForm.innerHTML, /new-private-ui-key/);
-  assert.match(elements.settingsMessage.textContent, /已保存/);
-  const count = calls.length;
-  context.closeApiModal();
-  assert.equal(secretInput.value, "");
-  assert.equal(calls.length, count);
+test("API activation uses one model, protects keys across providers and restores startup settings", () => {
+  const api=createApiSession({key:"old-private",base:"https://api.deepseek.com",protocol:"chat-completions",model:"initial"});
+  assert.throws(()=>api.activate({provider:"openai",model:"test",key:""}),/API Key/);
+  assert.throws(()=>api.activate({provider:"other",model:"test",key:"secret"}),/供应商/);
+  api.activate({provider:"openai",model:"test",key:"new-private"});
+  assert.deepEqual(api.current().models,{planner:"test",writer:"test",extractor:"test"});
+  assert.equal(api.current().protocol,"responses");
+  assert.doesNotMatch(JSON.stringify(api.describe()),/private/);
+  api.activate({provider:"deepseek",model:"test2"});
+  assert.equal(api.current().key,"old-private");
+  api.activate({action:"restore"});
+  assert.equal(api.current().model,"initial");
+});
+
+test("Settings dialog offers two modes, clears unsubmitted keys, never persists secrets in the browser", async()=>{
+  const script=await readFile(new URL("./public/integration.js",import.meta.url),"utf8");
+  const code=script.slice(script.indexOf("let settingsFormState ="),script.indexOf('window.addEventListener("DOMContentLoaded"',script.indexOf("let settingsFormState =")));
+  const elements={};
+  const el=id=>elements[id]??={setAttribute(){},add(){},querySelectorAll(){return []},classList:{add(){}}};
+  const calls=[];
+  const ctx={el,window:{addEventListener(){}},Option:class{},escapeHTML:String,serverMode:{},request:async()=>({mode:"live",model:"test"}),
+    fetch:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({api})};}};
+  const api=createApiSession({base:"https://api.deepseek.com",key:"private-key",model:"test",protocol:"chat-completions"}).describe();
+  vm.createContext(ctx);
+  vm.runInContext(code,ctx);
+  ctx.renderSettingsForm({api});
+  const html=el("settingsForm").innerHTML;
+  assert.match(html,/API 密钥/);
+  assert.match(html,/Magpie 订阅/);
+  assert.doesNotMatch(html,/private-key|搜索服务配置|百炼 PDF 配置|新增供应商|角色模型/);
+  assert.doesNotMatch(code,/localStorage|sessionStorage/);
+  el("apiSecret").value="typed";
+  el("useMagpie").onclick();
+  assert.equal(el("apiSecret").value,"");
+  assert.equal(el("apiPanel").hidden,true);
+  el("useApi").onclick();
+  el("apiSecret").value="new-private";
+  await ctx.saveServiceSettings({preventDefault(){}});
+  assert.equal(calls[0].url,"/api/settings/api");
+  assert.equal(calls[0].options.headers["X-HyperKnow-Settings"],"1");
+  assert.equal(JSON.parse(calls[0].options.body).key,"new-private");
+  assert.equal(el("apiSecret").value,"");
 });

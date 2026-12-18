@@ -115,7 +115,7 @@ def make_slide(page, file, deep=False):
         points = [prompt, *points]
     return {"title": title, "bullets": points, "narration": " ".join(points),
             "canvasSource": {"fileId": str(file["id"]), "sourceKey": file.get("cacheKey"), "locator": entry["locator"],
-                             "page": entry.get("page"), "excerpt": entry["text"][:850]}}
+                             "page": entry.get("page"), "excerpt": entry["text"][:2400]}}
 
 
 def quiz_for(pages):

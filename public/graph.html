@@ -1,0 +1,13 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>知识图谱 · SJTUKnow</title><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23315ef7' d='M2 6C8 6 13 8 16 12V32C12 28 8 26 2 26Z M20 8L32 1V20L20 27Z M20 30L34 22V26L20 34Z'/%3E%3C/svg%3E"><link rel="stylesheet" href="/canvas-theme.css"><link rel="stylesheet" href="/canvas.css"><link rel="stylesheet" href="/calendar.css"><link rel="stylesheet" href="/hub.css"><link rel="stylesheet" href="/vendor/katex.min.css"><link rel="stylesheet" href="/graph.css">
+<script defer src="/vendor/katex.min.js"></script><script defer src="/vendor/contrib/auto-render.min.js"></script><script defer src="/graph.js"></script></head>
+<body class="hub graph"><header class="hub-head"><div class="hub-nav">
+<a class="hub-logo" href="/"><svg width="30" height="30" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true"><path d="M2 6C8 6 13 8 16 12V32C12 28 8 26 2 26Z M20 8L32 1V20L20 27Z M20 30L34 22V26L20 34Z"/></svg><b>SJTU<span>Know</span></b></a>
+<nav aria-label="工作台"><a href="/">我的课程</a><a href="/assignments.html">作业中心</a><a aria-current="page" href="/graph.html">知识图谱</a><a href="/calendar.html">学习日历</a></nav><a id="back" href="/">← 返回首页</a></div></header>
+<main><div class="intro"><div><h1>知识图谱</h1><p class="sync" id="graphCount" role="status">正在读取课程…</p></div>
+<div class="hub-tools"><input type="search" disabled id="query" placeholder="查找讲次或知识点" aria-label="查找知识点"><select id="subject" aria-label="选择课程"></select></div></div>
+<div class="graphGrid">
+<section class="card" hidden id="graphCard"><div class="mapHeader"><span><i></i>课程</span><span><i></i>讲次</span><span><i></i>板书知识点</span>
+<div><button id="older" class="quiet" aria-label="上一组">‹</button><span id="pageLabel"></span><button id="newer" class="quiet" aria-label="下一组">›</button></div></div>
+<div id="mapPane"><div id="map"><svg id="edges" aria-hidden="true"></svg><div id="origin"></div><div id="branches"></div></div></div>
+</section>
+<aside class="card" hidden id="inspector" aria-live="polite"></aside></div></main></body></html>

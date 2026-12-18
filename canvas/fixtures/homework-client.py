@@ -41,6 +41,6 @@ elif op=="assignments":
             {"id":23,"name":"草稿","published":False}]
 elif op=="download":
     if sys.argv[3]=="4":assert sys.argv[-2:]==["--assignment","20"]
-    Path(sys.argv[4]).write_text(docs[sys.argv[3]][1]);result={}
+    Path(sys.argv[4]).write_bytes(docs[sys.argv[3]][1].encode("utf-8"));result={}
 else:raise SystemExit(1)
 print(json.dumps(result))

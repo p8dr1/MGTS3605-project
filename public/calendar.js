@@ -14,7 +14,7 @@ const now=dateKey(new Date());
 let courses=[], month=now.slice(0,7), day="";
 function entries(){
   return courses.filter(c=>!get("filter").value || c.id===get("filter").value)
-    .flatMap(c=>c.assignments.map(a=>({...a,course:c.id,courseName:c.name,date:dateKey(a.dueAt)})))
+    .flatMap(c=>c.assignments.map(a=>({...a,course:c.id,courseName:c.name,imported:c.imported,date:dateKey(a.dueAt)})))
     .sort((a,b)=>(Date.parse(a.dueAt)||0)-(Date.parse(b.dueAt)||0) || a.name.localeCompare(b.name,"zh-CN"));
 }
 function initialMonth(){
@@ -25,7 +25,8 @@ function initialMonth(){
 }
 function linkFor(a){
   const link=element("a",a.name);
-  link.href="/canvas.html?"+new URLSearchParams({course:a.course,assignment:a.id});
+  link.href=Planner.link(a);
+  if(link.origin!==location.origin){link.target="_blank";link.rel="noopener noreferrer";}
   const dot=element("i","");dot.className="statusDot "+CanvasStatus.state(a);dot.setAttribute("aria-hidden","true");link.prepend(dot);
   link.title=a.courseName+" · "+a.name+" · "+CanvasStatus.text(a);
   link.setAttribute("aria-label",a.name+"，"+CanvasStatus.text(a));
@@ -80,28 +81,9 @@ get("today").onclick=()=>{month=now.slice(0,7);day=now;render();};
 get("allDays").onclick=()=>{day="";render();};
 get("filter").onchange=()=>{const url=new URL(location.href);if(get("filter").value)url.searchParams.set("course",get("filter").value);else url.searchParams.delete("course");
   history.replaceState(null,"",url);initialMonth();render();};
-async function init(){
-  const r=await fetch("/api/canvas/calendar");if(!r.ok)throw Error("暂时无法读取作业日历，请刷新重试。");
-  courses=(await r.json()).courses;
-  const scope=new URLSearchParams(location.search).get("course");
-  const filter=get("filter");filter.replaceChildren(new Option("所有已导入课程",""),...courses.map(c=>new Option(c.name,c.id)));
-  if(courses.some(c=>c.id===scope)){filter.value=scope;get("back").href="/canvas.html?course="+scope;get("back").textContent="← 课程目录";}
-  filter.disabled=!courses.length;
-  get("status").textContent=!courses.length?"导入一门 Canvas 课程后，作业会出现在这里。":
-    courses.some(c=>!c.known)?"部分课程还没有作业记录，可在课程页检查更新。":"";
+Planner.watch((rows,initial)=>{
+  courses=rows;
   document.querySelector(".month").hidden=get("agenda").hidden=false;
-  initialMonth();render();
-  CanvasStatus.watch(async()=>{
-    const scope=filter.value;
-    let changed=false;
-    await Promise.allSettled(courses.filter(c=>!scope || c.id===scope).map(async c=>{
-      const r=await fetch("/api/canvas/submission-status",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({courseId:c.id})});
-      if(!r.ok)return;
-      const {assignments}=await r.json();
-      const rows=assignments.map(({id,name,dueAt,locked,submitted})=>({id,name,dueAt,locked,submitted}));
-      if(JSON.stringify(rows)!==JSON.stringify(c.assignments)){c.assignments=rows;changed=true;}
-    }));
-    if(changed)render();
-  });
-}
-init().catch(e=>{get("status").textContent=e.message;});
+  if(initial)initialMonth();
+  render();
+});

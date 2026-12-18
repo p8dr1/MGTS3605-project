@@ -1,0 +1,48 @@
+.graphGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(295px,28%);align-items:start;gap:18px}
+.graph #graphCard{padding:0;overflow:hidden}
+.graph .mapHeader,.mapHeader>div,.mapHeader span{display:flex;align-items:center;gap:7px}
+.graph .mapHeader{padding:14px 22px;gap:16px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--rule)}
+.graph .mapHeader i{width:8px;height:8px;border-radius:50%;background:var(--blue)}
+.graph .mapHeader span:nth-child(2) i{background:#96b4fa}
+.graph .mapHeader span:nth-child(3) i{background:#bcb1ed}
+.mapHeader>div{margin-left:auto}
+.graph .mapHeader button{padding:0;min-height:28px;width:28px;font-size:17px}
+.mapHeader button:disabled{opacity:.35}
+#mapPane{background:radial-gradient(circle,#dfe6f2 .8px,transparent 1px) 0 0/17px 17px,linear-gradient(104deg,#f5f9ff,#fdfdff)}
+#map{display:grid;grid-template-columns:19% minmax(0,1fr);align-items:center;gap:8%;position:relative;padding:26px;min-height:445px}
+#edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#edges path{fill:none;stroke:#becdea;stroke-width:1.5}
+#edges .pathActive{stroke:var(--blue);stroke-width:2}
+#origin,.graph .unitNode,.graph .leaf{position:relative;border-radius:13px;text-align:center;padding:11px 10px;overflow-wrap:anywhere;box-shadow:0 3px 9px #1e467708}
+#origin{background:linear-gradient(120deg,#325fff,#5579fb);color:white;font-size:16px;font-weight:600;padding:17px 11px;box-shadow:0 6px 20px #305efa25}
+#branches,.leaves{display:grid;gap:8px;min-width:0}
+#branches{gap:23px}
+.branch{display:grid;grid-template-columns:minmax(0,36%) minmax(0,53%);gap:11%;align-items:center}
+.graph button.unitNode{background:#ebf2ff;color:#294787;border:1px solid #ccdcfe;font-weight:600}
+.graph .unitNode small{color:#5072b2;font-weight:400;margin-bottom:3px}
+.graph .unitNode span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.graph .leaf{background:white;color:#354866;border:1px solid #e1e6f2;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;border-left:3px solid #bbb2ee;padding:8px 12px;font-weight:400;text-align:left;border-radius:9px}
+.graph .leaf.picked,.graph .leaf:hover:not(:disabled),.graph .unitNode:hover:not(:disabled),.graph .unitNode.onPath{border-color:var(--blue);background:#eff4ff;color:#234dcb}
+.graph button.moreLeaves,.graph #inspector button{background:none;color:var(--blue);padding:3px 8px;min-height:24px;border:none;font-size:12px;text-align:left}
+#inspector{min-width:0;position:sticky;top:14px;max-height:calc(100dvh - 28px);overflow:auto}
+#inspector .pointMeta{color:var(--blue);margin:0 0 10px;font-size:12px}
+#inspector h2{overflow-wrap:anywhere}
+#inspector .pointText{white-space:pre-wrap;line-height:1.85;overflow-wrap:anywhere;overflow:auto;font-size:14px;color:#415673;max-height:350px}
+#inspector .katex-display{overflow-x:auto;overflow-y:hidden}
+#inspector .calendarLink{display:flex;margin:18px 0}
+#inspector details{border-top:1px solid var(--rule);padding-top:13px}
+#inspector summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+.graph #inspector button{color:#536583;display:block;font-weight:400;width:100%;padding:8px 10px;overflow-wrap:anywhere}
+.graph #inspector button:is(.current,:hover){background:var(--light);color:var(--blue)}
+@media(max-width:940px){.graphGrid{grid-template-columns:minmax(0,1fr);gap:0}#inspector{position:static;max-height:none}}
+@media(max-width:650px){
+ #map{display:block;padding:14px}
+ #branches{margin-top:12px;gap:12px}
+ .branch{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+ .leaves{margin-left:12px;padding-left:12px;border-left:1px solid #bdcff6}
+ .graph button.unitNode{text-align:left;padding:9px 12px}
+ .graph .unitNode small{display:inline;margin-right:8px}
+ .graph .unitNode span{display:inline}
+ .graph .mapHeader{gap:8px;font-size:11px;padding:12px}
+ #origin{padding:10px}
+}

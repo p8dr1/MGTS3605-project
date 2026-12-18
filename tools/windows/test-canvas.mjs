@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {execFileSync, spawn, spawnSync} from "node:child_process";
 import {once} from "node:events";
+import {createServer} from "node:http";
 import {cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
@@ -15,6 +16,7 @@ const system = path.join(process.env.SystemRoot, "System32");
 const url = "http://127.0.0.1:18779/api/";
 const token = "synthetic-windows-fixture";
 const env = {...process.env, LOCALAPPDATA:path.join(app, "缓存"), DATA_DIR:data,
+  USERPROFILE:path.join(app, "测试 用户"), XDG_CONFIG_HOME:"",
   PORT:"18779", HYPERKNOW_NO_BROWSER:"1", CANVAS_PYTHON:"", LLM_API_KEY:""};
 for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
 env.PATH = system;
@@ -42,13 +44,58 @@ async function stop() {
   child = undefined;
 }
 async function api(route, body, expected=200) {
-  const response = await fetch(url + route, body === undefined ? {} : {
-    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)
+  const headers = route.startsWith("settings")
+    ? {Origin:new URL(url).origin, "X-HyperKnow-Settings":"1"} : {};
+  const response = await fetch(url + route, body === undefined ? {headers} : {
+    method:"POST", headers:{...headers, "Content-Type":"application/json"}, body:JSON.stringify(body)
   });
   const result = await response.json();
   assert.equal(response.status, expected, JSON.stringify(result));
   assert(!JSON.stringify(result).includes(token));
   return result;
+}
+async function checkMagpieLaunch() {
+  const model = "codex/windows-fixture";
+  let completions = 0;
+  const gateway = createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/api/hello") return res.end('{"name":"magpie"}');
+    if (req.headers.authorization !== "Bearer magpie-sjtuknow") return res.writeHead(401).end();
+    if (req.url === "/v1/models") return res.end(JSON.stringify({data:[{id:model}]}));
+    if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
+    let body = "";
+    for await (const part of req) body += part;
+    if (JSON.parse(body).model !== model) return res.writeHead(400).end();
+    completions++;
+    res.end(JSON.stringify({choices:[{message:{content:"Windows 订阅模拟回复"}}]}));
+  });
+  gateway.listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  const port = gateway.address().port;
+  const config = path.join(env.USERPROFILE, ".config", "magpie");
+  const select = action => api("settings/magpie", {action, port, model});
+  try {
+    await mkdir(config, {recursive:true});
+    await writeFile(path.join(config, "settings.json"), JSON.stringify({port}));
+    await start();
+    assert.equal((await api("status")).mode, "demo");
+    assert.equal((await api("settings")).magpiePort, port);
+    assert.deepEqual((await select("detect")).models, [model]);
+    assert.deepEqual((await select("enable")).selection, {port, model});
+    assert.equal(completions, 0);
+    await stop();
+    await start();
+    assert.equal((await api("status")).modelProvider, "Magpie");
+    const [course] = await api("courses");
+    const question = {lesson:course.units[0].lessons[0].id, question:"这一讲的主题是什么？"};
+    assert.equal((await api("courses/"+course.id+"/chat",question)).answer, "Windows 订阅模拟回复");
+    assert.equal(completions, 1);
+  } finally {
+    await new Promise(resolve => gateway.close(resolve));
+  }
+  assert.equal((await select("disable")).selection, null);
+  assert.equal((await api("status")).mode, "demo");
+  console.log("Passed: start.bat, Windows profile port, subscription chat, restart and offline disconnect.");
 }
 async function checkFixtureCredential(expected) {
   const cache = path.join(env.LOCALAPPDATA,"HyperKnow","runtime");
@@ -86,7 +133,7 @@ try {
   assert(original.includes("def validate_url(url):"));
   await writeFile(cli,original.replace("def validate_url(url):",
     "from fixture_transport import FixtureTransport\nurllib.request.build_opener = lambda *args: FixtureTransport()\n\ndef validate_url(url):"));
-  await start();
+  await checkMagpieLaunch();
   const wrong = await fetch(url+"canvas/connect", {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({token:"synthetic-invalid"})});
   assert(!wrong.ok);
@@ -98,9 +145,14 @@ try {
   await start();
   await checkFixtureCredential(true);
   assert.equal((await api("canvas/courses"))[0].id,"42");
-  assert.equal((await api("canvas/course-files/42")).files[0].name,"抽样 讲义.pdf");
-  const imported = await api("canvas/import-course",{courseId:"42",selectedFileIds:["7"]});
-  assert.deepEqual([imported.fileCount,imported.lessonCount,imported.assignmentCount],[1,1,1]);
+  const files = (await api("canvas/course-files/42")).files;
+  assert.deepEqual(files.map(f => f.id), ["7","8","10"]);
+  assert.equal(files[0].name,"抽样 讲义.pdf");
+  assert(!JSON.stringify(files).includes("fixture-only"));
+  const imported = await api("canvas/import-course",{courseId:"42",selectedFileIds:["8","7"]});
+  assert.deepEqual([imported.fileCount,imported.lessonCount,imported.assignmentCount],[2,2,1]);
+  const lookups = await readFile(path.join(data,"file-list-reads"),"utf8");
+  assert.equal(lookups.trim().split(/\s+/).length,2, "One catalog for the picker and one for the entire import");
   assert((await api("courses")).some(course=>course.id===imported.id));
   const work = await api("canvas/course-work",{courseId:"42"});
   const resource = "canvas/source/"+work.assignments[0].contextId+"/7?section=0";

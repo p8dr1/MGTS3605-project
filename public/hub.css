@@ -1,0 +1,149 @@
+/* SJTUKnow • 晴空 */
+.hub{--blue:#315ef7;--light:#ebf1ff;--muted:#687995;--rule:#e3e9f4;--ink:#16233c;
+  font:14px/1.6 "Noto Sans SC","Microsoft YaHei",sans-serif;color:var(--ink);min-height:100dvh;
+  background:radial-gradient(ellipse 62% 440px at 54% 0,#e8f0ff,transparent 80%),#f7f9fd}
+.hub [hidden]{display:none!important}
+.hub-head{background:white;border-bottom:1px solid var(--rule)}
+.hub-nav,.hub main{width:min(1180px,91%);margin:auto}
+.hub-nav,.hub-logo,.hub-nav nav,.hub .sync,.hub-tools,.hub #buckets,.hub #buckets button,.hub .workLine,.hub #canvasLessons .row{display:flex;align-items:center}
+.hub-nav{min-height:70px;gap:50px}
+.hub-nav a,.hub .calendarEvent a,.hub .lessonEntry,.hub .workLine,.hub .calendarLink{text-decoration:none}
+.hub-logo,.hub-logo span,.hub #back:hover,.hub-nav nav a:hover{color:var(--blue)}
+.hub-logo{gap:9px;font-size:20px;letter-spacing:-.7px}
+.hub-logo b{color:var(--ink)}
+.hub-nav nav{gap:8px}
+.hub-nav nav a{color:#485a79;padding:8px 17px;border-radius:10px}
+.hub-nav nav [aria-current]{color:var(--blue);font-weight:600;background:var(--light)}
+.hub #back{margin-left:auto;font-size:13px;color:var(--muted)}
+.hub main{padding-bottom:65px}
+.hub h1{font-size:clamp(25px,2.4vw,32px);margin:0;letter-spacing:-.6px;line-height:1.4}
+.hub h2{font-size:19px;letter-spacing:-.35px}
+.hub h3{font-size:15px}
+.hub :is(button,input,select,.calendarLink){font-family:inherit;font-size:13px;border-radius:10px}
+.hub :is(select,input[type=search]){border:1px solid #d8e0ef;color:var(--ink);height:41px;padding:0 13px;background:white;margin:0;min-width:0;max-width:100%;font-weight:400}
+.hub :is(select,button){cursor:pointer}
+.hub button:disabled{opacity:.65;cursor:default}
+.hub .quiet{background:white;border:1px solid #dfe6f4;color:#405479}
+.hub .quiet:hover,.hub .lessonEntry:hover,.hub .workLine[href]:hover{background:#f3f7ff}
+.hub .intro{margin:36px 0 24px;gap:16px}
+.termHeading{display:flex;align-items:center;gap:18px}
+.hub #termSwitch{display:flex;align-items:center;gap:8px;min-height:36px;padding:5px 0;background:transparent;border:0;color:var(--muted);font:inherit;font-size:13px;white-space:nowrap}
+.hub #termSwitch[aria-checked=true]{color:var(--blue)}
+#termSwitch span{display:block;width:32px;height:19px;background:#a0acc3;border-radius:14px;padding:3px}
+#termSwitch span:before{display:block;content:"";width:13px;height:13px;border-radius:50%;background:white;box-shadow:0 1px 4px #17245622;transition:transform .16s}
+#termSwitch[aria-checked=true] span{background:var(--blue)}
+#termSwitch[aria-checked=true] span:before{transform:translateX(13px)}
+.hub .sync{flex-wrap:wrap;row-gap:3px}
+.hub .sync #syncTime{overflow-wrap:anywhere}
+
+.hub .sync{color:var(--muted);font-size:12px;gap:12px;margin:5px 0 0}
+.hub .syncBtn{padding:0;background:none;border:0;font-weight:500;font-size:12px;min-height:0;color:var(--blue)}
+.hub-tools{gap:12px;max-width:100%}
+.hub-tools select{width:225px}
+.hub .card,.hub dialog{border:1px solid var(--rule);border-radius:18px;box-shadow:0 6px 22px #1b468004;padding:24px;margin-bottom:18px}
+.hub #status:not(:empty){background:#ecf2ff;color:#395184;font-size:13px;padding:12px 16px;border-radius:12px}
+.hub #status a{margin-left:10px}
+.hub #status:empty,.hub #notice:empty{display:none}
+.hub #status details summary{cursor:pointer}
+.hub .plannerGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,28%);gap:20px;align-items:start}
+.hub .monthNav button{height:33px;min-height:0;min-width:34px}
+.hub .monthNav button:not(#today){font-size:20px;line-height:1;padding:4px}
+.hub .month h2{font-size:22px}
+.hub .month small,.hub .legend,.hub .calendarEvent small{font-size:12px;color:var(--muted)}
+.hub .legend{padding:0 0 16px;margin:0}
+.hub .week{border:none;background:#f6f8fc;border-radius:10px;padding:10px 0;font-size:12px}
+.hub .day{min-height:83px;padding:6px 5px;border-bottom-color:var(--rule)}
+.hub .day button{border:none;min-height:28px;min-width:28px;font-size:13px;padding:3px 5px;border-radius:9px;margin-bottom:2px}
+.hub .day button[aria-current=date]{background:var(--blue);color:white}
+.hub .day:has([aria-pressed=true]){background:#f0f5ff;border-radius:10px}
+.hub .day a{padding:3px 5px;font-size:11px;border-radius:6px}
+.hub .day a:has(.submitted){background:#eaf9f3;color:#177957}
+.hub .day a:has(.unsubmitted){background:#fff0ec;color:#ab3b31}
+.hub .day small{font-size:10px}
+.hub #agenda h2{margin-bottom:0}
+.hub .calendarEvent{display:flex;flex-direction:column;gap:5px;padding:16px 0}
+.hub .calendarEvent a{font-size:14px;color:var(--ink)}
+.hub .calendarEvent a:hover{color:var(--blue)}
+.hub .calendarEvent time{font-size:12px;color:var(--blue);font-weight:500}
+.hub .calendarEvent small{display:block;overflow-wrap:anywhere}
+.hub :is(#events,#undatedEvents) li:last-child{padding-bottom:0}
+.hub #assignmentPanel{padding:0;overflow:hidden}
+.hub #buckets{overflow:auto;gap:8px;padding:18px 22px}
+.hub #buckets button{background:transparent;gap:8px;white-space:nowrap;color:#5e6c84;border:0;padding:8px 13px;min-height:36px}
+.hub #buckets button:is([aria-pressed=true],:hover){background:var(--light);color:var(--blue)}
+.hub #buckets button span{font-size:11px;font-weight:500;color:inherit}
+.hub .workLine{display:grid;grid-template-columns:minmax(0,1fr) 23% 14% 105px;gap:12px;padding:18px 32px;color:var(--ink);border-top:1px solid var(--rule)}
+.hub .workLine strong{font-size:15px;overflow-wrap:anywhere}
+.hub .workLine small{display:block;font-size:12px;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+.hub .workLine.columns{font-size:12px;color:var(--muted);background:#f9fbff;padding-block:10px}
+.hub .workDue{font-size:13px;font-variant-numeric:tabular-nums;color:#475c7b}
+.hub .workDue .urgent{color:#cb5b13}
+.hub .goWork{color:var(--blue);text-align:right;font-size:13px}
+.hub .flag{padding:4px 10px;font-size:12px;border-radius:8px;justify-self:start;color:#67738c;background:#f3f5fa}
+.hub .state-1{color:#b35413;background:#fff4e5}
+.hub .state-2{color:#af4239;background:#fff0ec}
+.hub .state-3{color:#097555;background:#e6f8f1}
+.hub .empty{text-align:center;color:var(--muted);padding:48px 15px}
+.directory .intro{padding:28px 32px;background:linear-gradient(111deg,#fff 5%,#f6faff 60%,#e3edff);border:1px solid #dae5fa;border-radius:19px;position:relative;isolation:isolate;overflow:hidden}
+.directory .intro:after{content:"";position:absolute;width:510px;height:280px;right:-31px;top:-90px;z-index:-1;background:repeating-radial-gradient(ellipse farthest-side,#85abff40 0 1px,transparent 2px 8px);transform:rotate(-32deg);mask-image:linear-gradient(90deg,transparent,#000)}
+.directory .eyebrow{color:var(--blue);font-size:12px;font-weight:600}
+.directory .intro>div:first-child{min-width:0;overflow-wrap:anywhere}
+.directory #courseSubtitle,.directory .updateStatus{font-size:13px;color:var(--muted)}
+.directory .updateStatus{margin:0 0 16px}
+.directory .calendarLink{padding:9px 16px}
+.directory #picker{display:flex;align-items:center;gap:24px;padding:18px 24px}
+.directory #picker label{margin:0;white-space:nowrap}
+.directory #assignment{flex:1}
+.directory #canvasLessons{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:15px}
+.directory #canvasLessons>.row{justify-content:flex-start;gap:12px}
+.directory #canvasLessons :is(h2,p){margin:0}
+.directory #lessonCount{background:var(--light);padding:2px 8px;border-radius:7px;color:#3768d3;font-size:12px}
+.directory #canvasLessons>p+p{grid-column:1/-1;color:var(--muted);font-size:12px}
+.directory #myChapters{background:var(--light);color:var(--blue);border:0}
+.directory #lessonList{grid-column:1/-1;margin-top:20px}
+.directory .lessonEntry{padding:18px 8px;gap:14px}
+.directory .lessonEntry:before{content:attr(data-number);width:40px;height:40px;flex:none;background:var(--light);color:var(--blue);border-radius:11px;display:grid;place-items:center;font-weight:600;font-size:13px}
+.directory .lessonEntry div{flex:1}
+.directory .lessonEntry :is(small,span){font-size:13px}
+.directory .lessonEntry strong{font-size:15px}
+.directory #importedMaterials summary{cursor:pointer;font-weight:600}
+.hub :is(nav button,.syncBtn):not(:disabled):hover{background:var(--light);color:var(--blue)}
+@media(max-width:940px){
+ .hub-nav{gap:18px}.hub-nav nav{gap:2px}.hub-nav nav a{padding:7px 11px}
+ .hub .plannerGrid{grid-template-columns:minmax(0,1fr);gap:0}
+ .hub .intro{flex-wrap:wrap;display:flex}
+ .hub .card{padding:18px}
+ .hub .workLine{grid-template-columns:minmax(0,1fr) 25% 75px 84px;padding-inline:20px}
+}
+@media(max-width:710px){
+ .hub-nav{flex-wrap:wrap;gap:8px;padding:12px 0}
+ .hub-nav nav{order:2;width:100%;justify-content:space-between}
+ .hub-nav nav a{padding:6px 8px;font-size:13px}
+ .hub-logo{font-size:17px}.hub-logo svg{width:25px;height:25px}
+ .hub .intro{margin:22px 0 16px;gap:12px}
+ .hub .hub-tools{width:100%;gap:8px}
+ .hub-tools :is(input,select){width:100%;flex:1}
+ .hub .card{border-radius:14px;padding:15px}
+ .hub .month h2{font-size:18px}
+ .hub .monthNav{gap:3px}
+ .hub .day{min-height:44px;padding:4px 0}
+ .hub .month .row{gap:5px;margin-bottom:10px}
+ .hub #buckets{padding:10px 12px;gap:2px}
+ .hub #buckets button{padding:7px 6px;gap:4px;font-size:12px}
+ .hub .workLine{grid-template-columns:minmax(0,1fr) 82px;gap:5px 10px;padding:16px}
+ .hub .workLine.columns{display:none}
+ .hub .flag{grid-column:2;grid-row:1;justify-self:end}
+ .hub .workDue,.hub .goWork{font-size:12px}
+ .directory .intro{padding:16px}
+ .directory .intro .courseActions{margin:0;gap:6px}
+ .directory .intro .courseActions :is(.calendarLink,button){padding:8px 10px;font-size:12px}
+ .directory #picker{gap:12px;padding:15px}
+ .directory .lessonEntry{gap:8px;padding:14px 2px}
+ .directory .lessonEntry:before{width:28px;height:32px}
+ .directory .lessonEntry span{max-width:72px;white-space:normal;font-size:12px}
+ .directory .lessonEntry small{font-size:11px}
+ .directory #canvasLessons{column-gap:4px}
+ .directory #canvasLessons h2{font-size:16px}
+ .directory #myChapters{padding:6px 10px;font-size:12px}
+ .directory #canvasLessons>p+p{margin-top:8px}
+}

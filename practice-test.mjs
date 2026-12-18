@@ -11,6 +11,28 @@ import vm from "node:vm";
 import { validatePractice, generatePractice } from "./practice.mjs";
 import { reaAction } from "./rea.mjs";
 
+test("课件练习渲染旧公式、标准 LaTeX 和小问，保留输入与非数学文本", async()=>{
+  const context=vm.createContext({katex:(await import("katex")).default,
+    escapeHTML:v=>String(v).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")});
+  vm.runInContext(await readFile(new URL("./public/math-utils.js",import.meta.url),"utf8"),context);
+  const source=await readFile(new URL("./public/integration.js",import.meta.url),"utf8");
+  vm.runInContext(source.slice(source.indexOf("function quizTextHtml("),source.indexOf("function latestPracticeAttempt(")),context);
+  const render=context.quizTextHtml;
+  const html=render("劳动供给关系为 (N_a-N_b)/N=[(w_a-w_b)-(r_a-r_b)+(A_a-A_b)]/E。若两城市工资相同");
+  assert.equal((html.match(/class="mfrac"/g)||[]).length,2);
+  assert.match(html,/quiz-equation/);
+  assert.match(html,/<msub>/);
+  assert.match(html,/。<\/span>若两城市/);
+  assert.match(render("N_a < N_b"),/quiz-inline/);
+  assert.match(render("x_i=0.52"),/x_i=0\.52<\/annotation>/);
+  for(const value of ["$N_a$","$$x^2$$","\\(x^2\\)","\\[\\frac{1}{2}\\]","\\frac{1}{2}"])
+    assert.match(render(value),/class="katex"/);
+  assert.equal(render("完成分析。（1）计算。（2）解释。"),"完成分析。<br>（1）计算。<br>（2）解释。");
+  for (const value of ["le09.pdf","a_b.pdf","code_name","$10 到 $20","2023 年","$\\invalidcommand{x}$"])
+    assert.equal(render(value),value);
+  assert.doesNotMatch(render("<script>alert(1)</script> $x^2$"),/<script>/);
+});
+
 const questions = () => Array.from({ length: 10 }, (_, i) => i < 8
   ? { type: "choice", question: `选择题${i + 1}：什么是纳什均衡？`, options: ["任何一方单独偏离都不能获益", "收益总和最大", "人人合作", "收益相等"], answer: 0, explanation: "第一步：固定其他人的策略。第二步：比较单方偏离收益；没有获利偏离才是纳什均衡。其余选项均不是定义。", sourceIds: ["P1"], origin: "adapted" }
   : { type: "written", question: `解答题${i + 1}：解释为什么不能把纳什均衡等同于社会最优。`, referenceAnswer: "纳什均衡要求没有有利的单方偏离，社会最优比较整体结果。两者标准不同。", explanation: "第一步列出均衡的单方偏离条件；第二步区分社会福利比较，不可把两者等同。", rubric: ["指出单方偏离条件", "区分社会整体最优"], sourceIds: ["P1"], origin: "adapted" });

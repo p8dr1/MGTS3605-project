@@ -2,8 +2,10 @@ import { createCanvasMaterials } from "./canvas/materials.mjs";
 import { createUpdateTracker } from "./canvas/updates.mjs";
 import { canvasRoutes } from "./canvas/routes.mjs";
 import { reaAction } from "./rea.mjs";
+import { createMagpie, suggestedMagpiePort, verifyGateway } from "./magpie.mjs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { callModel, supportsNativeDeepSeek } from "./model-client.mjs";
-import { createSettings, checkSettingsRequest } from "./settings.mjs";
+import { createSettings, checkSettingsRequest, createApiSession } from "./settings.mjs";
 import { blankCourse, initializeChapters, addChapter, chapterUnit, chapterTitle, canvasLearningUnits } from "./chapters.mjs";
 import { generatePractice, stripSliceIdentifiers } from "./practice.mjs";
 import { createPdfWorkflow, mergeVisualNodes } from "./bailian-pdf.mjs";
@@ -32,7 +34,7 @@ const db = new DatabaseSync(path.join(data, "app.sqlite"));
 db.exec(
   "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS courses(id TEXT PRIMARY KEY,body TEXT NOT NULL,created TEXT); CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,course TEXT,kind TEXT,detail TEXT,created TEXT); CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,title TEXT,due TEXT,done INTEGER)",
 );
-const config = {
+const apiSession = createApiSession({
   protocol: process.env.LLM_PROTOCOL || "chat-completions",
   key: process.env.LLM_API_KEY || "",
   base: (process.env.LLM_BASE_URL || "https://api.deepseek.com").replace(
@@ -45,8 +47,26 @@ const config = {
     writer: process.env.RESEARCH_WRITER_MODEL || process.env.LLM_MODEL || "deepseek-flash",
     extractor: process.env.CONTENT_EXTRACTOR_MODEL || process.env.LLM_MODEL || "deepseek-flash",
   },
+});
+const magpie = createMagpie(db);
+// A running import or research job keeps the provider it started with.
+const requestModel = new AsyncLocalStorage();
+const currentModel = () => requestModel.getStore() ?? magpie.current() ?? apiSession.current();
+const config = {
+  get protocol() { return currentModel().protocol; },
+  get key() { return currentModel().key; },
+  get base() { return currentModel().base; },
+  get model() { return currentModel().model; },
+  get models() { return currentModel().models; },
 };
-const searchConfig = searchConfigFromEnv();
+function modelSearch(selected) {
+  const native = !selected.magpie && supportsNativeDeepSeek(selected);
+  return searchConfigFromEnv({
+    ...process.env, LLM_API_KEY:native ? selected.key : "", LLM_BASE_URL:selected.base, LLM_PROTOCOL:selected.protocol,
+    SEARCH_PROVIDER:!native && process.env.SEARCH_PROVIDER==="deepseek" && !process.env.DEEPSEEK_SEARCH_API_KEY
+      ? "duckduckgo" : process.env.SEARCH_PROVIDER
+  });
+}
 const courseGenerationProgress = new Map();
 function updateCourseGeneration(id, value) {
   const key = String(id || "").trim();
@@ -65,7 +85,11 @@ function updateCourseGeneration(id, value) {
     if (oldEntry.status !== "running" || courseGenerationProgress.size > 100) courseGenerationProgress.delete(oldId);
   }
 }
+const loadedCourses = new WeakSet();
 function save(c) {
+  // A delayed write from an open lesson must not recreate a deleted course.
+  if (loadedCourses.has(c) && !db.prepare("SELECT id FROM courses WHERE id=?").get(c.id))
+    throw Object.assign(new Error("课程已删除，请返回首页。"),{status:404});
   db.prepare(
     "INSERT INTO courses VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
   ).run(c.id, JSON.stringify(c), c.created);
@@ -73,14 +97,59 @@ function save(c) {
 function get(id) {
   const row = db.prepare("SELECT body FROM courses WHERE id=?").get(id);
   if (!row) throw Object.assign(new Error("课程不存在"), { status: 404 });
-  return JSON.parse(row.body);
+  const course=JSON.parse(row.body);
+  loadedCourses.add(course);
+  return course;
 }
 function event(c, k, d) {
   db.prepare(
     "INSERT INTO events(course,kind,detail,created) VALUES(?,?,?,?)",
   ).run(c, k, d, new Date().toISOString());
 }
-if (!db.prepare("SELECT id FROM courses LIMIT 1").get()) {
+function removeCourse(course, expected) {
+  const ids = new Set([course.id]);
+  if (expected.length) {
+    const rows=db.prepare("SELECT id,json_extract(body,'$.versionOf') AS parent FROM courses").all();
+    const links=new Map(rows.map(r=>[r.id,[]]));
+    for(const {id,parent} of rows) if(links.has(parent)){
+      links.get(id).push(parent);
+      links.get(parent).push(id);
+    }
+    for (const id of ids) for(const next of links.get(id) || []) ids.add(next);
+    if (ids.size!==expected.length || [...ids].some(id=>!expected.includes(id)))
+      throw Object.assign(Error("课程版本已变化，请刷新后重新确认。"),{status:409});
+  }
+  const desktop=typeof db.exec==="function";
+  if (desktop) {
+    for (const id of ids) {
+      if ((id.startsWith("canvas-") && handleCanvas.busy(id.slice(7))) ||
+          db.prepare("SELECT 1 FROM pdf_jobs WHERE course=? AND status IN ('queued','running','saving') LIMIT 1").get(id))
+        throw Object.assign(Error("课程仍在同步或生成中，请完成后再删除。"),{status:409});
+    }
+    db.exec("BEGIN IMMEDIATE");
+  }
+  try {
+    for (const id of ids) {
+      if (desktop) {
+        // Remove local references only. Files may be shared by other courses.
+        for(const table of ["canvas_updates","canvas_material_unit_associations","canvas_material_versions",
+            "pdf_unit_documents","pdf_jobs","pdf_documents"])
+          db.prepare("DELETE FROM "+table+" WHERE course=?").run(id);
+        db.prepare("DELETE FROM pdf_course_indexes WHERE courseKey=?").run(id);
+      }
+      db.prepare("DELETE FROM events WHERE course=?").run(id);
+      db.prepare("DELETE FROM courses WHERE id=?").run(id);
+    }
+    if(desktop)db.exec("COMMIT");
+  } catch(error) {
+    if(desktop)db.exec("ROLLBACK");
+    throw error;
+  }
+  return {ok:true,deleted:[...ids]};
+}
+// Seed a new library once. An empty library after deletion is intentional.
+db.prepare("CREATE TABLE IF NOT EXISTS library_state (id INTEGER PRIMARY KEY)").run();
+if (!db.prepare("SELECT id FROM library_state WHERE id=1").get() && !db.prepare("SELECT id FROM courses LIMIT 1").get()) {
   for (const title of ["economics", "gametheory", "learning"]) {
     const c = {
       ...sampleCourse(title),
@@ -92,6 +161,7 @@ if (!db.prepare("SELECT id FROM courses LIMIT 1").get()) {
     save(c);
   }
 }
+db.prepare("INSERT OR IGNORE INTO library_state(id) VALUES(1)").run();
 // Fill previously empty preset units without replacing learner-generated lessons.
 for (const row of db.prepare("SELECT body FROM courses").all()) {
   const c = JSON.parse(row.body);
@@ -502,9 +572,11 @@ function validate(c, sources) {
   return c;
 }
 async function llm(messages, json = false, model = config.model) {
+  const selected = currentModel();
+  if (selected.magpie) await verifyGateway(selected.port);
   // Only transport failures may be retried. HTTP, JSON and evidence errors fail immediately.
   for (let attempt = 0; attempt < 2; attempt++) {
-    try { return await callModel(config, messages, json, model); }
+    try { return await callModel(selected, messages, json, model); }
     catch (error) {
       if (attempt === 1 || error?.retryable !== true) throw error;
     }
@@ -628,8 +700,11 @@ function saveCanvasCourse(canvas, generated, snapshot, work, localChange=false, 
   }
   return course;
 }
-const handleCanvas = canvasRoutes({data, llm, saveCanvasCourse, binding, updateTracker, getCourse:get, configured: () => Boolean(config.key), body, send});
-const server = http.createServer(async (req, res) => {
+const handleCanvas = canvasRoutes({data, llm, saveCanvasCourse, binding, updateTracker, getCourse:get, configured: () => Boolean(config.key),
+  modelProfile: () => [config.protocol, config.base, config.model], subscription: () => currentModel().magpie, body, send});
+const server = http.createServer((req, res) => requestModel.run(magpie.current() ?? apiSession.current(), handleRequest, req, res));
+async function handleRequest(req, res) {
+  const searchConfig = modelSearch(currentModel());
   try {
     const url = new URL(req.url, "http://localhost"),
       parts = url.pathname.split("/").filter(Boolean);
@@ -637,11 +712,24 @@ const server = http.createServer(async (req, res) => {
       return await handleCanvas(req, res, url, server.address().port);
     }
     if (parts[0] === "api") {
+      if (url.pathname === "/api/settings/api") {
+        checkSettingsRequest(req, server.address().port);
+        if(req.method!=="POST") return send(res,405,{error:"请从模型设置启用 API。"});
+        apiSession.activate(await body(req));
+        await magpie.handle({action:"disable"});
+        return send(res,200,{api:apiSession.describe()});
+      }
+      if (url.pathname === "/api/settings/magpie") {
+        checkSettingsRequest(req, server.address().port);
+        if (req.method !== "POST") return send(res, 405, { error: "请从模型设置操作 Magpie。" });
+        return send(res, 200, await magpie.handle(await body(req)));
+      }
       if (url.pathname === "/api/settings") {
         checkSettingsRequest(req, process.env.PORT || 8788);
-        if (req.method === "GET") return send(res, 200, settings.snapshot());
-        if (req.method === "POST") return send(res, 200, settings.save(await body(req)));
-        return send(res, 405, { error: "配置接口仅支持 GET 和 POST" });
+        if (!["GET", "POST"].includes(req.method)) return send(res, 405, { error: "配置接口仅支持 GET 和 POST" });
+        const magpiePort = await suggestedMagpiePort();
+        const state = req.method === "POST" ? settings.save(await body(req)) : settings.snapshot();
+        return send(res, 200, { ...state, api:apiSession.describe(), magpie: magpie.selection(), magpiePort });
       }
       if (["GET", "HEAD"].includes(req.method) && parts[1] === "visual-assets" && parts[2] && parts.length === 3) {
         const asset = coursewareVisuals.asset(parts[2]);
@@ -688,7 +776,9 @@ const server = http.createServer(async (req, res) => {
           settingsRestartRequired: settings.snapshot().restartRequired,
           model: config.model,
           modelProtocol: config.protocol,
-          modelProvider: settings.snapshot().runningProfile.name,
+          modelProvider: currentModel().magpie ? "Magpie" : currentModel().name,
+          magpie: Boolean(currentModel().magpie),
+          apiConfigured: Boolean(apiSession.current().key),
           courseResearch: config.key
             ? supportsNativeDeepSeek(config) ? "deepseek-native-verified-search" : "planned-verified-search"
             : "disabled",
@@ -859,9 +949,9 @@ const server = http.createServer(async (req, res) => {
                       content:
                         courseResearchPrompt +
                         (coursewareSources.length ? "\n同时上传了课件原文证据。课件是课程的重要内容来源；M 编号是资料切片编号而不是页码，只能关联真实返回的课件切片，不得写进正文、题干或选项；网页与课件冲突时应说明，不得虚构图文内容。有多份课件时，课程讲解与测验必须实际综合每份课件的相关内容，不得只使用第一份；适合时安排跨资料比较或综合应用。" : "") +
-                        "\n\nDeepSeek 调研报告：\n" +
+                        "\n\n调研报告：\n" +
                         research.report +
-                        "\n\nDeepSeek 工具返回的来源与课件原文：\n" +
+                        "\n\n检索来源与课件原文：\n" +
                         JSON.stringify(research.sources.filter((source) => !source.imageOnly), (key, value) => {
                           if (["imageUrls", "imageUrlExpiresAt"].includes(key)) return undefined;
                           if (["text", "content", "visualContext"].includes(key) && typeof value === "string") return cleanEvidenceText(value, 4000);
@@ -1012,13 +1102,12 @@ const server = http.createServer(async (req, res) => {
         }
         if (action === "practice" && parts.length === 4) {
           if (req.method !== "POST") return send(res, 405, { error: "需要POST" });
-          if (!config.key) throw new Error("请先配置 LLM_API_KEY 并重启服务");
+          if (!config.key) throw new Error("请在右上角启用 Magpie 订阅或配置 API 模型");
           return send(res, 200, await generatePractice({ course: c, lessonId: b.lesson, documentId: b.documentId, documentIds: b.documentIds, versionIds: b.versionIds, consentCanvas: b.consentCanvas, retrieve: pdfWorkflow.retrieveForPractice, llm, get, save, event }));
         }
         if (!action) {
           if (req.method === "DELETE") {
-            db.prepare("DELETE FROM courses WHERE id=?").run(c.id);
-            return send(res, 200, { ok: true });
+            return send(res, 200, removeCourse(c,url.searchParams.getAll("version")));
           }
           if (req.method === "GET" && url.searchParams.get("view") === "canvas-snapshot") {
             if (!c.canvas) return send(res, 404, { error: "此课程没有 Canvas 自动快照" });
@@ -1065,6 +1154,7 @@ const server = http.createServer(async (req, res) => {
             scope: b.scope,
             consentCanvas: b.consentCanvas,
             action: b.action,
+            skill: b.skill,
             context: typeof b.context === "string" ? b.context : "",
             history,
             config,
@@ -1174,7 +1264,7 @@ const server = http.createServer(async (req, res) => {
               ])
             : "【演示模式】当前未连接大模型。\n本节要点：" +
               (l?.slides?.[0]?.narration || c.description) +
-              "\n配置 .env 中的 API Key 后可进行真实追问。";
+              "\n在右上角启用 Magpie 订阅或配置 API 模型后可进行真实追问。";
           return send(res, 200, {
             answer,
             sources,
@@ -1285,7 +1375,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     send(res, e.status || 400, { error: e.message || "请求失败", ...(e.code === "CANVAS_UNBOUND" ? {code:e.code} : {}) });
   }
-});
+}
 server.listen(Number(process.env.PORT || 8788), "127.0.0.1", () =>
   console.log(
     "HyperLearn local: http://127.0.0.1:" + (process.env.PORT || 8788),

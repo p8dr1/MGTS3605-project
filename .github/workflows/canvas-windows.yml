@@ -1,10 +1,10 @@
-name: Windows Canvas portable test
+name: Windows Canvas and Magpie portable test
 on:
   push:
     branches: ['codex/canvas-course-updates', 'codex/verify-windows-canvas']
   pull_request:
     branches: [main]
-    paths: ['canvas/**', 'tools/canvas/**', 'tools/windows/**', 'runtime/**', 'start.bat', '.github/workflows/canvas-windows.yml']
+    paths: ['canvas/**', 'tools/canvas/**', 'tools/windows/**', 'runtime/**', 'start.bat', 'portable-launcher.mjs', 'server.mjs', 'magpie*.mjs', 'settings*.mjs', 'model-client*.mjs', 'public/integration.js', '.github/workflows/canvas-windows.yml']
 permissions:
   contents: read
 jobs:
@@ -15,5 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Bind and import using the bundled desktop runtime
+      - name: Verify subscription routing and API isolation with bundled Node
+        run: .\runtime\node.exe --test --test-concurrency=1 magpie-test.mjs settings-test.mjs model-client-test.mjs
+      - name: Launch start.bat, switch Magpie, bind Canvas and import with bundled Python
         run: .\runtime\node.exe tools\windows\test-canvas.mjs

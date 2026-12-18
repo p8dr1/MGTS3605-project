@@ -525,6 +525,8 @@
         });
 
         const unitCard = document.createElement("div");
+        unitCard.dataset.current = String(isCurrentUnit);
+        unitCard.dataset.lesson = unit.id;
         unitCard.className = `rounded-xl border transition-all ${
           isCurrentUnit 
             ? "border-indigo-300 bg-indigo-50/40 shadow-2xs" 
@@ -532,7 +534,7 @@
         }`;
 
         unitCard.innerHTML = `
-          <div onclick="selectUnit('${unit.id}')" class="p-3 flex items-center justify-between cursor-pointer">
+          <div tabindex="0" role="button" onkeydown="if(event.key==='Enter' || event.key===' '){event.preventDefault();this.click()}" onclick="selectUnit('${unit.id}')" class="p-3 flex items-center justify-between cursor-pointer">
             <div class="flex items-center gap-2 min-w-0">
               <span class="w-5 h-5 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${
                 unit.completed 
@@ -541,10 +543,10 @@
                     ? "bg-indigo-600 text-white" 
                     : "bg-slate-100 text-slate-600"
               }">
-                ${unit.completed ? "✓" : unitIndex + 1}
+                ${unit.completed ? "✓" : String(unitIndex + 1).padStart(2, "0")}
               </span>
               <span class="text-xs font-semibold truncate ${isCurrentUnit ? "text-indigo-950" : "text-slate-700"}">
-                ${unit.title}
+                ${unit.title.replace(/^\d+(?:\.\s+|、\s*)/, "")}
               </span>
             </div>
             <i data-lucide="${isCurrentUnit ? 'chevron-down' : 'chevron-right'}" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
@@ -692,12 +694,12 @@
         visualHtml = `
           <div class="my-4 p-4 rounded-xl bg-slate-900 text-slate-50 shadow-inner overflow-x-auto">
             <div class="text-[10px] font-mono uppercase tracking-wider text-indigo-300 mb-1">${step.calloutLabel || "Core Mathematical Formulation"}</div>
-            <div class="text-base sm:text-lg text-center py-1">$$${REAMath.normalizeFormula(step.formula)}$$</div>
+            <div class="board-formula text-base sm:text-lg text-center py-1">$$${REAMath.normalizeFormula(step.formula)}$$</div>
           </div>
-          <div class="flex items-start gap-2.5 p-3.5 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs text-indigo-950 leading-relaxed">
+          ${step.hideRepeatedCallout ? "" : `<div class="flex items-start gap-2.5 p-3.5 rounded-xl bg-indigo-50/80 border border-indigo-100 text-xs text-indigo-950 leading-relaxed">
             <i data-lucide="lightbulb" class="w-4 h-4 text-indigo-600 shrink-0 mt-0.5"></i>
             <span>${formatInlineMarkdown(step.calloutText)}</span>
-          </div>
+          </div>`}
         `;
       } else if (step.visualType === "custom-diagram") {
         visualHtml = step.diagramHtml || "";
@@ -710,19 +712,19 @@
       }
 
       card.innerHTML = `
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-[11px] font-bold tracking-wide text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-100">
-            ${step.tag}
-          </span>
-          <span class="text-[11px] font-mono text-slate-400">Step ${step.stepNumber}</span>
+        <div class="sky-step">
+          ${step.lessonNumber ? '<span>第 ' + String(step.lessonNumber).padStart(2,'0') + ' 讲</span>' : ''}
+          <span>${step.tag} / ${String(appState.steps.length).padStart(2,'0')}</span>
         </div>
         <h3 class="text-base sm:text-lg font-bold text-slate-900 mb-2">${step.title}</h3>
         <p id="typewriter-target-${step.stepNumber}" class="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-wrap typing-cursor"></p>
+        ${step.points?.length ? '<ol class="sky-points">' + step.points.map(point => '<li><div>' + formatInlineMarkdown(point) + '</div></li>').join("") + '</ol>' : ""}
         <div id="visual-container-${step.stepNumber}" class="opacity-0 transition-opacity duration-500">
           ${visualHtml}
         </div>
         ${step.trailingNarrative ? `<p id="trailing-target-${step.stepNumber}" class="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-wrap"></p>` : ""}
         ${step.researchEvidenceHtml || ""}
+        <button type="button" class="sky-ask" onclick="Sky.ask(${Number(step.stepNumber)})"><i data-lucide="message-circle"></i>就此提问</button>
       `;
 
       board.appendChild(card);
@@ -735,7 +737,13 @@
         visEl.classList.remove("opacity-0");
         renderMathInContainer(card);
         const trailingEl = document.getElementById(`trailing-target-${step.stepNumber}`);
-        const finishStep = () => { renderMathInContainer(card); scrollToBoardBottom(); };
+        const finishStep = () => {
+          renderMathInContainer(card);
+          if (card !== board.lastElementChild) return;
+          const scroll = document.getElementById("whiteboardScrollArea");
+          if (card.offsetHeight >= scroll.clientHeight) card.scrollIntoView({block:"start", behavior:"smooth"});
+          else scrollToBoardBottom();
+        };
         if (trailingEl) typewriteText(trailingEl, step.trailingNarrative || "", finishStep);
         else finishStep();
       });
@@ -772,6 +780,28 @@
     function renderMathInContainer(el) {
       if (window.renderMathInElement) {
         try {
+          for (const box of el.querySelectorAll(".board-formula")) {
+            if (box.childElementCount) continue;
+            const raw = box.textContent.trim();
+            // KaTeX treats full-width operators as text without break points.
+            // Only normalize plain expressions, never commands such as \; or \text.
+            if (!/^\$\$[^\\{}$]+\$\$$/.test(raw)) continue;
+            const expression = raw.slice(2, -2).replace(/[＝＋－＜＞]/g, c => c.normalize("NFKC"));
+            let depth = 0, start = 0;
+            const equations = [];
+            for (let i = 0; i < expression.length; i++) {
+              const c = expression[i];
+              if ("(（[【".includes(c)) depth++;
+              if (")）]】".includes(c)) depth--;
+              if (depth === 0 && "；;，".includes(c)) {
+                equations.push(expression.slice(start, i).trim());
+                start = i + 1;
+              }
+            }
+            equations.push(expression.slice(start).trim());
+            const lines = depth === 0 && equations.every(s => s.includes("=")) ? equations : [expression];
+            box.textContent = lines.map(s => "$$" + s + "$$").join("\n");
+          }
           renderMathInElement(el, {
             delimiters: [
               { left: "\\[", right: "\\]", display: true },
@@ -870,7 +900,7 @@
         <p class="text-xs sm:text-sm text-slate-700 leading-relaxed mb-3">${formatInlineMarkdown(replyObj.boardExplain)}</p>
 
         ${replyObj.formula ? `
-          <div class="p-3.5 rounded-xl bg-white/90 border border-amber-200/80 text-slate-900 overflow-x-auto text-center">
+          <div class="board-formula p-3.5 rounded-xl bg-white/90 border border-amber-200/80 text-slate-900 overflow-x-auto text-center">
             $$${REAMath.normalizeFormula(replyObj.formula)}$$
           </div>
         ` : ""}

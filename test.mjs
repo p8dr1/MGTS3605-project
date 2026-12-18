@@ -259,6 +259,35 @@ async function request(url, method = "GET", body, headers = {}) {
   return { status: r.status, data: await r.json() };
 }
 
+test("课程删除校验版本范围，保留无关课程，清空后重启不重新播种",async()=>{
+  const dir=await mkdtemp(path.join(tmpdir(),"course-delete-"));
+  let app;
+  try {
+    app=await start(dir);
+    const seeded=(await request("/courses?view=cards")).data;
+    const c=(await request("/courses/blank","POST",{title:"测试课程"})).data;
+    const db=new DatabaseSync(path.join(dir,"app.sqlite"));
+    try {
+      const v2={...c,versionOf:c.id,version:2,id:"copy2"};
+      db.prepare("INSERT INTO courses VALUES(?,?,?)").run(v2.id,JSON.stringify(v2),v2.created);
+      db.prepare("INSERT INTO events(course,kind) VALUES(?,?)").run(c.id,"test");
+      assert.equal((await request("/courses/copy2?version=copy2","DELETE")).status,409);
+      assert.equal((await request("/courses/"+c.id)).status,200);
+      const removed=await request("/courses/copy2?version=copy2&version="+c.id,"DELETE");
+      assert.equal(removed.status,200);
+      assert.equal(removed.data.deleted.length,2);
+      assert.equal(db.prepare("SELECT count(*) n FROM events WHERE course=?").get(c.id).n,0);
+      assert.equal((await request("/courses/"+c.id)).status,404);
+      assert.equal((await request("/courses")).data.length,seeded.length);
+      for(const item of seeded)
+        assert.equal((await request("/courses/"+item.id+"?version="+item.id,"DELETE")).status,200);
+    }finally{db.close();}
+    await app.stop();app=null;
+    app=await start(dir);
+    assert.deepEqual((await request("/courses")).data,[]);
+  }finally{await app?.stop();await rm(dir,{recursive:true,force:true});}
+});
+
 test("REA persistence, stage-specific grading, import and access boundaries", async () => {
   const data = await mkdtemp(path.join(tmpdir(), "rea-test-"));
   let app;
@@ -1013,4 +1042,107 @@ test("本地上传在离线课程中识别正文、更新资料并保留个人�
     assert.equal(offline.role,"assignment",JSON.stringify(offline));
     assert((await calendar()).some(a=>a.id===offline.assignmentId));
   }finally{await app?.stop();db.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test("Canvas 目录只给未完成的讲次提供重试入口，失败后仍可再试",async()=>{
+  const script=await readFile(new URL("./public/canvas-ui.js",import.meta.url),"utf8");
+  const node=(tag,textContent)=>({tag,textContent,children:[],setAttribute(){},
+    append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;}});
+  const elements={lessonList:node("div"),lessonCount:node("p")};
+  const units=[{id:"a",title:"le04",boards:7,enhanced:false,canEnhance:true},{id:"b",title:"le05",boards:7,enhanced:true}];
+  const directory={units,unavailable:[]};
+  let count=0;
+  const context={node,$:id=>elements[id],scopeId:"61",URLSearchParams,api:async(path,body)=>{
+    assert.equal(path,"retry-lesson");
+    assert.equal(body.unitId,"a");
+    if(!count++) throw Error("模型限流");
+    return {...directory,units:units.map(u=>({...u,enhanced:true}))};
+  }};
+  vm.runInNewContext(script.slice(script.indexOf("function renderLessonList("),script.indexOf('window.addEventListener("DOMContentLoaded"')),context);
+  context.renderLessonList(directory);
+  const [failed,good]=elements.lessonList.children;
+  assert.equal(good.tag,"a");
+  const [message,retry]=failed.children[1].children;
+  assert.match(retry.textContent,/生成本讲 AI 板书/);
+  await retry.onclick();
+  assert.equal(message.textContent,"模型限流");
+  assert.equal(retry.disabled,false);
+  await retry.onclick();
+  assert(elements.lessonList.children.every(link=>link.tag==="a"));
+});
+
+test("Canvas 同时整理两讲，重启后只重试失败或变更的讲次", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(),"canvas-model-reuse-"));
+  const db = new DatabaseSync(path.join(dir,"app.sqlite"));
+  db.exec("CREATE TABLE canvas_binding(id INTEGER PRIMARY KEY,bound INTEGER);INSERT INTO canvas_binding VALUES(1,1)");
+  db.close();
+  const calls = [];
+  let active = 0, peak = 0, failOnce = true;
+  const stub = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const payload = JSON.parse(JSON.parse(Buffer.concat(chunks)).messages.at(-1).content);
+    if(payload.assignment) return res.end(JSON.stringify({choices:[{message:{content:'{}'}}]}));
+    calls.push(payload.lesson);
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve,30));
+    active--;
+    const format = items => items?.map(s=>({index:s.index,title:payload.lesson,bullets:["课件要点"],narration:"课堂解说"}));
+    if (failOnce && payload.lesson === "抽样分布") {
+      failOnce = false;
+      res.writeHead(429); return res.end();
+    }
+    const quiz = Array.from({length:4},(_,i)=>({question:"练习"+i,options:["甲","乙","丙","丁"],answer:2,explanation:"说明",sourceIndex:1}));
+    const broken = payload.lesson==="抽样分布" && payload.slides && payload.deepSlides;
+    const content=broken?"{":JSON.stringify({slides:format(payload.slides),deepSlides:format(payload.deepSlides),quiz});
+    res.end(JSON.stringify({choices:[{message:{content}}]}));
+  });
+  await new Promise(resolve => stub.listen(0,"127.0.0.1",resolve));
+  const env = {SJTU_CANVAS_CLIENT:path.join(import.meta.dirname,"canvas/fixtures/homework-client.py"),
+    LLM_BASE_URL:"http://127.0.0.1:"+stub.address().port, LLM_API_KEY:"fixture", LLM_MODEL:"fixture-a"};
+  async function importLessons() {
+    const r = await request("/canvas/import-course","POST",{courseId:"61",selectedFileIds:["1","5","6"]});
+    assert.equal(r.status,200,JSON.stringify(r.data));
+    return (await request("/courses/canvas-61")).data.canvasLearningSnapshot.units;
+  }
+  let app;
+  try {
+    await writeFile(path.join(dir,"new-files"),"");
+    app = await start(dir,env);
+    const first = await importLessons();
+    assert.equal(peak,2);
+    assert.equal(calls.length,3);
+    assert.equal(first.filter(u=>u.modelEnhanced).length,2);
+    await app.stop();
+    app = await start(dir,env);
+    const directory=await request("/canvas/learning-course","POST",{courseId:"61"});
+    const failed=directory.data.units.find(u=>!u.enhanced);
+    assert.match(failed.issue,/限流/);
+    const retry=await request("/canvas/retry-lesson","POST",{courseId:"61",unitId:failed.id});
+    assert.equal(retry.status,200,JSON.stringify(retry.data));
+    assert(retry.data.units.every(u=>u.enhanced && !u.issue));
+    const second = await importLessons();
+    assert.deepEqual(calls.slice(3),["抽样分布","抽样分布","抽样分布"]);
+    for(const old of first.filter(u=>u.modelEnhanced)) assert.deepEqual(second.find(u=>u.id===old.id),old);
+    assert(second.every(u=>u.modelEnhanced));
+    assert.deepEqual(first.map(u=>u.id),second.map(u=>u.id));
+    await writeFile(path.join(dir,"revision"),"overwrite");
+    const third = await importLessons();
+    assert.deepEqual(calls.slice(6),["统计学讲义"]);
+    for (const unit of third) {
+      const old = second.find(u=>u.id===unit.id);
+      if (unit.sourceFileId === "1") {
+        assert.notEqual(unit.sourceKey,old.sourceKey);
+        assert.equal(unit.lessons[0].slides[0].canvasSource.sourceKey,unit.sourceKey);
+      } else assert.deepEqual(unit,old);
+    }
+    await app.stop();
+    app = await start(dir,{...env,LLM_MODEL:"fixture-b"});
+    await importLessons();
+    assert.equal(calls.length,12);
+  } finally {
+    await app?.stop();
+    await new Promise(resolve=>stub.close(resolve));
+    await rm(dir,{recursive:true,force:true});
+  }
 });

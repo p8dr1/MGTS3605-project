@@ -1,0 +1,41 @@
+<dialog id="canvasImportDialog" aria-labelledby="canvasImportTitle">
+  <header><h2 id="canvasImportTitle">从 Canvas 导入</h2>
+    <button type="button" id="canvasUnbind" hidden>断开连接</button>
+    <button type="button" id="canvasImportClose" aria-label="关闭">×</button>
+  </header>
+  <section id="webStart">
+    <div id="webAuth" hidden>
+      <p class="wi-text">到交大 Canvas 登录并授权，只读取课程和课件。所选文件经本站转发，连接最长 55 分钟。</p>
+      <button type="button" id="canvasBind">前往交大 Canvas 授权 ↗</button>
+    </div>
+    <p class="wi-text" id="webAuthInfo">正在确认学校授权状态…</p>
+    <div class="wi-row"><strong>导入下载的课件</strong><a class="desk-link" href="https://oc.sjtu.edu.cn/courses" target="_blank" rel="noopener noreferrer">打开交大 Canvas ↗</a></div>
+    <p class="wi-text">在课程的「文件」里下载课件或文件夹，再拖进下方。ZIP 不用解压。</p>
+    <button id="webDrop" type="button">
+      <svg width="27" height="27" viewBox="0 0 24 24" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
+      <strong>选择课件或 ZIP</strong>
+      <span>PDF、PPTX、DOCX、TXT、MD · 可多选</span>
+    </button>
+    <input type="file" id="webInput" accept=".pdf,.pptx,.docx,.txt,.md,.zip" multiple hidden>
+    <div class="wi-row wi-sub"><span>单份课件 ≤ 32 MB，压缩包 ≤ 100 MB</span><button type="button" id="webExample" class="desk-link">用示例课件试试</button></div>
+  </section>
+  <section id="webCourses" hidden>
+    <input id="canvasCourseSearch" type="search" autocomplete="off" placeholder="搜索课程名称或代码" aria-label="搜索课程">
+    <p id="canvasTermHeading"></p>
+    <div class="import-scroll" id="canvasCourseChoices"></div>
+    <div id="canvasOtherTerms"><button type="button" id="canvasTermToggle" aria-expanded="false">其他学期</button>
+      <div id="canvasTermPicker" hidden><label for="canvasTermSelect">选择学期</label><select id="canvasTermSelect"></select></div></div>
+  </section>
+  <section id="webFiles" hidden>
+    <label for="webName" class="wi-row"><strong>课程名称</strong></label>
+    <input id="webName" autocomplete="off" maxlength="120" placeholder="输入课程名称">
+    <div id="canvasFileControls"><label><input type="checkbox" id="canvasAllFiles"> 全选课件</label><span id="canvasSelectedCount"></span></div>
+    <div id="canvasFileChoices" class="import-scroll"></div>
+    <p id="webNotice" class="wi-text"></p>
+  </section>
+  <p id="canvasImportStatus" role="status" aria-live="polite"></p>
+  <p class="wi-sub wi-privacy">确认后，课件名和提取的文字会保存在当前浏览器对应的云端学习空间。原文件不保存，导入不调用 AI。请仅导入你有权使用的资料。</p>
+  <footer><button type="button" id="canvasImportBack" hidden>返回</button><button id="canvasImportConfirm" type="button" hidden>确认导入</button></footer>
+</dialog>
+<link rel="stylesheet" href="/web-import.css">
+<script type="module" src="/web-import.js"></script>

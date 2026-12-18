@@ -1,0 +1,23 @@
+{
+  "devDependencies": {
+    "playwright-core": "1.56.1",
+    "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "fflate": "0.8.4",
+    "katex": "0.19.1",
+    "pdfjs-dist": "6.5.438"
+  },
+  "name": "sjtuknow-cloudflare",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs && wrangler dev --local --ip 127.0.0.1 --port 18946",
+    "check": "node build.mjs && wrangler deploy --dry-run --outdir .wrangler/build",
+    "test": "node smoke.mjs",
+    "deploy": "node build.mjs && wrangler deploy",
+    "check:canvas": "npm run check && node oauth-test.mjs",
+    "check:web": "npm run check:canvas && node --test magpie-browser.test.mjs && node browser-check.mjs && node browser-check.mjs --https-fixture"
+  }
+}

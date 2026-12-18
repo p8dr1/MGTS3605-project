@@ -26,10 +26,10 @@ function focusResearchQuestion() {
   el("interruptInput").focus();
 }
 
-function visibleResearchContext() {
-  const step = appState.steps?.[Math.max(0, appState.renderedStepCount - 1)];
+function visibleResearchContext(position = appState.renderedStepCount) {
+  const step = appState.steps?.[Math.max(0, position - 1)];
   if (!step) return "";
-  return [step.title, step.narrative, step.trailingNarrative, step.speech, step.calloutText].filter(Boolean).join("\n").slice(0, 7000);
+  return [...new Set([step.title, step.narrative, ...(step.points || []), step.formula, step.trailingNarrative, step.speech, step.calloutText].filter(Boolean))].join("\n").slice(0, 7000);
 }
 
 async function startGuidedResearch(action) {
@@ -51,6 +51,7 @@ async function startGuidedResearch(action) {
 
 function researchOperationText(operation) {
   const labels = {
+    skill: "技能执行",
     plan: "调研计划",
     "retrieve-course": "读取课程",
     "retrieve-local": "检索课堂资料",
@@ -112,13 +113,19 @@ function renderResearchDetails(bubbleId, session) {
     visual.innerHTML = pdfFigureHtml(session.visualFigure, true);
     body.appendChild(visual);
   }
+  if (session.research.skill) {
+    const badge = document.createElement("div");
+    badge.className = "skillResult";
+    badge.textContent = session.research.skill.name + " · 已检查格式与引用编号";
+    detail.prepend(badge);
+  }
   body.appendChild(detail);
   detail.querySelector("[data-open-evidence-center]")?.addEventListener("click", openEvidenceCenter);
   lucide.createIcons();
 }
 
 renderConversation = function () {
-  el("chatHistoryList").innerHTML = `<div class="p-3 rounded-xl bg-indigo-50 text-xs text-indigo-900 leading-relaxed">当前课程：${escapeHTML(activeCourse.title)}。先选择检索范围，再提问；回答会区分观点、证据和未查清的部分。</div>`;
+  el("chatHistoryList").innerHTML = `<div class="p-3 rounded-xl bg-indigo-50 text-xs text-indigo-900 leading-relaxed">关于「${escapeHTML(currentLesson()?.title || activeCourse.title)}」，你想了解什么？</div>`;
   for (const message of activeCourse.conversations?.[appState.activeUnitId] || [])
     appendChatMessage(message.role, message.content);
   for (const session of (activeCourse.researchSessions || []).filter((item) => item.lesson === appState.activeUnitId)) {
@@ -128,16 +135,17 @@ renderConversation = function () {
   }
 };
 
-handleInterruptSubmit = async function (event) {
+handleInterruptSubmit = async function (event, skill) {
   event?.preventDefault();
   if (activeCourse?.readOnlySnapshot) return showToast("自动快照为只读，请在「我的章节」提问并保存进度。");
   const question = el("interruptInput").value.trim();
   if (!question || !currentLesson()) return;
   const course = activeCourse, courseId = course.id, lesson = currentLesson(), target = captureView();
-  const scope = el("researchScope").value, action = researchUiState.action, context = researchUiState.context;
+  const scope = el("researchScope").value, action = researchUiState.action;
+  const context = researchUiState.context || (action === "ask" ? window.Sky?.questionContext?.() || "" : "");
   const consentCanvas = !!course.canvas && isChapterCourse(course) && scope !== "course";
   if (consentCanvas && !confirm("此检索范围会读取本章关联 Canvas 版本文本，并发送给已配置模型用于回答。你明确同意本次发送吗？")) return;
-  const key = `research:${courseId}:${lesson.id}:${JSON.stringify([question, scope, action, context])}`;
+  const key = `research:${courseId}:${lesson.id}:${JSON.stringify([question, scope, action, context, skill])}`;
   return runFrontendTask({ key, label: `研究追问 · ${lesson.title}`, lock: lessonLock(courseId, lesson.id), target }, async () => {
     if (isCurrentView(target)) {
       stopPlayback();
@@ -150,12 +158,12 @@ handleInterruptSubmit = async function (event) {
     researchUiState.action = "ask";
     researchUiState.context = "";
     if (isCurrentView(target)) appendChatMessage("user", question);
-    const bubble = isCurrentView(target) ? appendChatMessage("ai", "正在制定调研计划，并按范围检索证据……", true) : null;
+    const bubble = isCurrentView(target) ? appendChatMessage("ai", skill ? "正在检索材料并执行学习技能…" : "正在制定调研计划，并按范围检索证据……", true) : null;
     const previous = (course.researchSessions || []).filter(item => item.lesson === lesson.id).slice(-3).flatMap(item => [
       { role: "user", content: item.question }, { role: "assistant", content: item.answer },
     ]);
     try {
-      const session = await request(`/courses/${courseId}/research`, "POST", { lesson: lesson.id, question, scope, action, context, history: previous, ...(consentCanvas ? { consentCanvas: true } : {}) });
+      const session = await request(`/courses/${courseId}/research`, "POST", { lesson: lesson.id, question, scope, action, context, ...(skill ? {skill} : {}), history: previous, ...(consentCanvas ? { consentCanvas: true } : {}) });
       // Never replace activeCourse with an old full-course response.
       course.researchSessions ??= [];
       if (!course.researchSessions.some(item => item.id === session.id)) course.researchSessions.push(session);
@@ -186,8 +194,7 @@ syncView = function () {
   syncViewBeforeResearch();
   const pending = (activeCourse?.evidenceCenter || []).filter((item) => item.status === "pending").length;
   if (el("pendingEvidenceCount")) el("pendingEvidenceCount").textContent = `(${pending})`;
-  if (el("courseVersionBadge") && activeCourse)
-    el("courseVersionBadge").textContent = `版本 ${Number(activeCourse.version) || 1}${activeCourse.versionNote ? ` · ${activeCourse.versionNote}` : ""}`;
+
 };
 
 function evidenceStatusLabel(status) {
@@ -317,7 +324,7 @@ handleCraftCourse = async function () {
     task.provider = result.searchProvider;
     if (isCurrentView(target) && opening === modalVersion)
       openResearchPlanEditor(result.plan, title, result.searchProvider);
-    else showToast("调研计划已生成，可在任务状态中重新打开");
+    else showToast("调研计划已生成，返回首页再次点击生成课程即可查看");
     return result;
   });
 };
@@ -328,7 +335,7 @@ async function pollGenerationTask(task, id) {
     task.progress = await request("/course-generation/" + id);
     if (task.status !== "running") return;
     if (activeCourseGenerationId === id) renderCourseGeneration(task.progress);
-    renderTaskStatus();
+
   } catch { /* Final POST owns success/failure; polling is best effort. */ }
   if (task.status === "running") task.pollTimer = setTimeout(() => pollGenerationTask(task, id), 700);
 }
@@ -356,10 +363,10 @@ async function createCourseWithConfirmedPlan() {
       const course = await request("/courses", "POST", { title, plan, progressId, draftId: draftId || undefined });
       resetHomeCourseware();
       task.resultCourseId = course.id;
-      if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "completed", step: 5, stage: "课程已生成并保存", detail: "请在课程列表或任务状态中打开；不会自动切换当前页面。" });
+      if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "completed", step: 5, stage: "课程已生成并保存", detail: "可从首页进入课程。" });
       await refreshCourseList();
       if (document.body.dataset.view === "home") renderHomeCourses();
-      showToast("课程已保存，可在任务状态或课程列表中打开");
+      showToast("课程已保存，可从首页进入");
       return course;
     } catch (e) {
       if (activeCourseGenerationId === progressId) renderCourseGeneration({ status: "failed", step: task.progress?.step || 1, stage: "课程生成失败", detail: e.message });
@@ -375,7 +382,7 @@ createFromHome = async function () {
   const topic = el("homeTopic").value.trim();
   if (!topic) { showToast("请输入课程主题与学习目标"); el("homeTopic").focus(); return; }
   el("topicInput").value = topic;
-  el("homeCreateStatus").textContent = "正在制定计划，可继续浏览；稍后可在任务状态重新打开。";
+  el("homeCreateStatus").textContent = "正在制定调研计划…";
   return handleCraftCourse();
 };
 

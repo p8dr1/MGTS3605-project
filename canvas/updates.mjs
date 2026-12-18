@@ -126,12 +126,16 @@ export function createUpdateTracker(db) {
       const state=load(id);
       return (state?.work ?? state?.snapshot.assignments ?? []).map(({id,name,dueAt,contextId,locked,submitted,localCopy}) => ({id,name,dueAt,contextId,locked,submitted,localCopy}));
     },
-    calendar() {
-      return db.prepare(`SELECT c.id, json_extract(c.body,'$.title') AS title, u.state FROM courses c
+    calendar(includeAvailability = false) {
+      return db.prepare(`SELECT c.id, json_extract(c.body,'$.title') AS title,
+        json_extract(c.body,'$.canvas.term') AS term, json_extract(c.body,'$.canvas.code') AS code, u.state FROM courses c
         LEFT JOIN canvas_updates u ON c.id=u.course WHERE c.id GLOB 'canvas-[0-9]*' ORDER BY title`).all().map(row => {
         const state=JSON.parse(row.state);
-        return {id:row.id.slice(7), name:row.title, assignments:(state?.work ?? state?.snapshot.assignments ?? [])
-          .map(({id,name,dueAt,locked,submitted})=>({id,name,dueAt,locked,submitted})), known:state?.snapshot.assignments != null};
+        return {id:row.id.slice(7), name:row.title, ...(includeAvailability ? {term:JSON.parse(row.term || "null"),code:row.code} : {}), assignments:(state?.work ?? state?.snapshot.assignments ?? [])
+          .map(({id,name,dueAt,locked,submitted,contextId,localCopy})=>({
+            id,name,dueAt,locked,submitted,
+            ...(includeAvailability ? {local: Boolean(contextId && (!locked || localCopy)) || id.startsWith("file-")} : {})
+          })), known:state?.snapshot.assignments != null};
       });
     },
     analysis(id) { const row=cached.get(id); return row ? JSON.parse(row.detail) : null; },

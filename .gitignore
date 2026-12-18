@@ -10,3 +10,6 @@
 /data/canvas/
 __pycache__/
 /tools/canvas/.keychain
+
+/Users*Tempsky-demo-*/
+*.sqlite

@@ -1,0 +1,38 @@
+name: Windows Magpie web
+on:
+  push:
+    branches: ['codex/magpie-web']
+  pull_request:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/magpie-web.yml']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Web gateway and portable desktop regression
+        run: .\runtime\node.exe --test --test-concurrency=1 web/magpie-browser.test.mjs magpie-test.mjs settings-test.mjs model-client-test.mjs
+      - name: Windows launcher, Canvas and Magpie
+        run: .\runtime\node.exe tools/windows/test-canvas.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build Worker and run Canvas OAuth and Edge tests
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run check:web
+      - name: Chrome on Windows
+        working-directory: web
+        env:
+          TEST_BROWSER: chrome
+        run: |
+          node browser-check.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node browser-check.mjs --https-fixture

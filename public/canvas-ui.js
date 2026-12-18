@@ -208,21 +208,46 @@ async function showImportedCourse(directory){
   }));
   if(!courseImport.files.length)$("importedFileList").append(node("li","本次未选择课件。"));
   $("myChapters").href="/?"+new URLSearchParams({course:"canvas-"+scopeId,chapters:"1"});
+  document.body.classList.add("imported");
+  renderLessonList(directory);
+  await loadAssignments();
+}
+function renderLessonList(directory) {
   const {units,unavailable}=directory;
   $("lessonCount").textContent=units.length+" 课";
-  $("lessonList").replaceChildren(...units.map(unit=>{
-    const link=node("a","");link.className="lessonEntry";
+  $("lessonList").replaceChildren(...units.map((unit,idx)=>{
+    const link=node("a","");link.className="lessonEntry";link.setAttribute("data-number",String(idx+1).padStart(2,"0"));
     link.href="/?"+new URLSearchParams({course:"canvas-"+scopeId,lesson:unit.lessonId || unit.id,...(Number(directory.structureVersion)===2?{canvasSnapshot:"1"}:{})});
-    const label=node("div","");label.append(node("strong",unit.title),node("small",unit.boards+" 段板书"));
+    const label=node("div","");
+    label.append(node("strong",unit.title),node("small",unit.boards+" 段板书 · "+(unit.enhanced?"AI 已整理":"课件原文摘录")));
     link.append(label,node("span",Number(directory.structureVersion)===2?"预览自动课次（只读） →":unit.started?"继续学习 →":"开始学习 →"));
-    return link;
+    if(unit.enhanced && !unit.issue) return link;
+    const row=node("div",""), actions=node("div",""), status=node("small",unit.issue || (unit.canEnhance?"尚未生成 AI 板书":"请在首页配置模型后刷新。"));
+    status.setAttribute("role","status");
+    actions.className="lessonRepair";
+    actions.append(status);
+    if(unit.canEnhance){
+      const retry=node("button",unit.enhanced?"重新整理本讲":"生成本讲 AI 板书");
+      retry.type="button";
+      retry.onclick=async()=>{
+        retry.disabled=true;
+        status.textContent="正在用所选模型整理本讲…";
+        try{
+          const fresh=await api("retry-lesson",{courseId:scopeId,unitId:unit.id});
+          renderLessonList(fresh);
+        }catch(error){status.textContent=error.message; retry.disabled=false;}
+      };
+      actions.append(retry);
+    }
+    row.append(link,actions);
+    return row;
   }));
   if(!units.length)$("lessonList").append(node("p","还没有可学习的课次。请导入含正文的讲义，例如 PDF 或 PPTX。"));
   for(const skipped of unavailable){
     const index=courseImport.files.findIndex(f=>f.id===skipped.id);
+    if($("importedFileList").children[index]?.lastChild?.textContent===skipped.reason) continue;
     $("importedFileList").children[index]?.append(node("small",skipped.reason));
   }
-  await loadAssignments();
 }
 window.addEventListener("DOMContentLoaded", () => {
   (scopeId===null?library():showImportedCourse().then(()=>CanvasStatus.watch(refreshSubmissionLabels))).catch(e => note(e.message));

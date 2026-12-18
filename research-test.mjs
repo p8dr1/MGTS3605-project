@@ -645,10 +645,10 @@ test("course generation reports actual research, page-reading and report stages"
   assert.ok(updates.some((item) => item.detail.includes("1 个可用来源")));
 });
 
-test("learning research UI exposes scope, claim evidence, plan review and version actions", async () => {
+test("learning research UI exposes skills, graph, scope, claim evidence and plan review", async () => {
   const html = await readFile(new URL("./public/index.html", import.meta.url), "utf8");
   const script = await readFile(new URL("./public/research-ui.js", import.meta.url), "utf8");
-  for (const id of ["researchScope", "pendingEvidenceCount", "courseVersionBadge"])
+  for (const id of ["researchScope", "pendingEvidenceCount", "openSkill", "courseMapLink"])
     assert.ok(html.includes(`id="${id}"`));
   assert.ok(html.includes('value="web_force"'));
   assert.ok(script.includes("web_force"));
@@ -761,7 +761,7 @@ test("batch rejection saves once and invalid mixed adoption does not partially s
 
 test("home courses collapse complete versionOf chains without relying on unchanged titles", async () => {
   const source = await readFile(new URL("./public/integration.js", import.meta.url), "utf8");
-  const start = source.indexOf("function latestCourseVersions");
+  const start = source.indexOf("function courseVersionGroups");
   const end = source.indexOf("async function refreshCourseList", start);
   const latestCourseVersions = new Function(`${source.slice(start, end)}; return latestCourseVersions;`)();
   const courses = [

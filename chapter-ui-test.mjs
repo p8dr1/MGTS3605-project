@@ -346,14 +346,13 @@ test('Canvas local sources remain readable and links ignore untrusted relative U
   assert.doesNotMatch(practice,/courses\/other|material\/99\/latest/);
 });
 
-test('all cards are retained for history while homepage shows only latest versions', async () => {
+test('homepage shows only latest versions without a history dialog', async () => {
   const h = harness();
   h.reply(() => [{ id: 'v1', title: '旧课程', version: 1 }, { id: 'v2', title: '新课程', version: 2, versionOf: 'v1' }]);
   await h.run('refreshCourseList()');
   assert.equal(h.run('savedCourses.length'), 1); assert.equal(h.run('allSavedCourses.length'), 2);
-  await h.run(`openCourseHistory('v2')`);
-  const html = h.document.getElementById('workModal').innerHTML;
-  assert.match(html, /旧课程/); assert.match(html, /新课程/); assert.match(html, /data-history-course="v1"/);
+  assert.equal(h.run("savedCourses[0].id"), "v2");
+  assert.equal(h.run("typeof openCourseHistory"), "undefined");
 });
 
 

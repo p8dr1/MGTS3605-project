@@ -26,3 +26,19 @@ export function groupCanvasTerms(courses, now=Date.now()) {
   const current = groups.find(t => t.start<=now && now<t.end) ?? null;
   return {groups, current};
 }
+
+// The planner also works with older local imports that only carry an SJTU course code.
+export function currentSemester(courses, now=Date.now()) {
+  const {groups,current}=groupCanvasTerms(courses,now);
+  const beijing=new Date(now+8*3600000);
+  const month=beijing.getUTCMonth()+1;
+  const first=beijing.getUTCFullYear()-(month<9?1:0);
+  const label=current?.label ?? (first+"–"+(first+1)+" 学年 · "+(month>=9 || month===1?"秋季":"春季"));
+  const matches=groups.flatMap(group=>group.courses.filter(c=>{
+    if (group===current) return true;
+    if (Number.isFinite(group.start) && Number.isFinite(group.end)) return false;
+    if (group.start>now || group.end<=now) return false;
+    return describeTerm(c).label===label || describeTerm({code:c.code||c.name}).label===label;
+  }));
+  return {label, courses:matches};
+}

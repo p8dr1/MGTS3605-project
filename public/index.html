@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SJTUKnow — 1对1 AI 课程与动态白板学习工作台</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='white'/%3E%3C/svg%3E" />
+  <title>SJTUKnow · 课程工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23315ef7' d='M2 6C8 6 13 8 16 12V32C12 28 8 26 2 26Z M20 8L32 1V20L20 27Z M20 30L34 22V26L20 34Z'/%3E%3C/svg%3E">
   
   <!-- Tailwind CSS -->
   <link rel="stylesheet" href="/assets/tailwind.css">
@@ -140,6 +140,23 @@
       margin: 0.65em 0 !important;
       overflow-x: auto;
       overflow-y: hidden;
+    }
+
+    /* KaTeX splits a formula into atomic bases at legal operator breaks.
+       Keep fractions intact and scroll locally only for an indivisible term. */
+    .board-formula .katex-display {
+      margin: .35em 0 !important;
+      padding-block: .12em;
+    }
+    .board-formula .katex-display > .katex {
+      white-space: normal;
+      line-height: 1.65;
+    }
+    .board-formula .katex-display .katex-html {
+      text-wrap: balance;
+    }
+    @media (max-width: 480px) {
+      .board-formula .katex-display > .katex { font-size: 1.04em; }
     }
 
     /* 检索来源：编号、标题、摘要与直接外链 */
@@ -725,31 +742,44 @@
     .settings-actions button { padding: 8px 16px; border-radius: 10px; }
     .settings-message { font-size: 13px; color: #9a3412; line-height: 1.7; }
     .settings-modal :focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+    #settingsForm {color:#253350}
+    #settingsForm fieldset {min-width:0}
+    #settingsForm [hidden] {display:none}
+    .model-tabs {display:flex;padding:4px;border-radius:12px;background:#f1f5f9;margin:18px 0}
+    .model-tabs button {flex:1;min-height:40px;color:#51617b;font-size:14px;font-weight:600;border-radius:9px}
+    .model-tabs button[aria-pressed=true] {background:white;color:#4338ca;box-shadow:0 1px 4px #29345a20}
+    #apiPanel .settings-field {font-weight:600}
+    #apiPanel input,#apiPanel select {font-size:14px;font-weight:400;padding:10px 14px}
+    #apiPanel .settings-help {margin-top:14px;text-align:center}
+    #settingsMessage:not(:empty) {margin-top:12px}
+    #saveSettingsBtn {background:#4f46e5;color:white;padding:10px 20px;font-weight:600}
+    .magpie-panel .settings-help:first-of-type {padding:12px;background:#eef2ff;border-radius:8px;color:#3730a3}
+    .magpie-panel legend { padding: 0 5px; color: #3730a3; }
+    .magpie-panel a { color: #4f46e5; text-decoration: underline; text-underline-offset: 3px; }
+    .magpie-panel .settings-field { margin: 0; }
+    .magpie-panel .magpie-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+    .magpie-panel .magpie-port { flex-direction: row; align-items: center; color: #475569; }
+    .magpie-panel .magpie-port input:not([type="checkbox"]) { width: 84px; min-height: 40px; font-variant-numeric: tabular-nums; }
+    .magpie-panel button { background: #fff; border: 1px solid #c7d2fe; color: #4338ca; font-weight: 600; font-size: 13px; border-radius: 9px; padding: 7px 14px; min-height: 40px; }
+    .magpie-panel button:hover { background: #eef2ff; }
+    .magpie-panel .magpie-primary { background: #4f46e5; color: white; border-color: transparent; }
+    .magpie-panel .magpie-primary:hover { background: #4338ca; }
+    .magpie-panel button:disabled { opacity: .55; cursor: wait; }
+    .magpie-panel strong { display: block; font-size: 13px; margin-bottom: 6px; color: #3730a3; }
+    #magpiePicker { margin-top: 14px; }
+    #magpieMessage:not(:empty) { margin-top: 10px; }
+    #magpieMessage:not([data-error]) { color: #4338ca; }
   </style>
+  <link rel="stylesheet" href="/sky.css">
 </head>
 <body data-view="home" class="h-screen flex flex-col overflow-hidden select-none sm:select-auto">
 
   <!-- ==================== 顶部全局导航栏 + 学习状态监视器 ==================== -->
-  <header class="h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between shrink-0 z-20 shadow-2xs">
-    <div class="flex items-center gap-3">
-      <!-- 移动端侧边栏切换 -->
-      <button id="mobileMenuBtn" onclick="toggleMobileSidebar()" class="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100">
-        <i data-lucide="menu" class="w-5 h-5"></i>
-      </button>
-      
-      <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold shadow-xs">
-          <i data-lucide="sparkles" class="w-4 h-4"></i>
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="font-bold text-slate-900 tracking-tight text-base">SJTUKnow</span>
-            <span id="brandHeaderBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">SJTUKnow 学习工作台</span>
-          </div>
-          <p class="text-[11px] text-slate-500 hidden sm:block">你想学什么，都可以把它变成一门 1对1 AI Course</p>
-        </div>
-      </div>
-    </div>
+  <header class="sky-header">
+    <button id="mobileMenuBtn" class="sky-icon" onclick="Sky.panel('outline')" aria-label="课程目录"><i data-lucide="menu"></i></button>
+    <button class="sky-logo" onclick="showCourseHome()" aria-label="SJTUKnow 我的课程"><svg width="32" height="32" viewBox="0 0 36 36" fill="currentColor"><path d="M2 6C8 6 13 8 16 12V32C12 28 8 26 2 26Z M20 8L32 1V20L20 27Z M20 30L34 22V26L20 34Z"/></svg><b>SJTU<span>Know</span></b></button>
+    <button class="sky-back" onclick="showCourseHome()"><i data-lucide="chevron-left"></i>我的课程</button>
+    <i data-lucide="chevron-right"></i><span id="skyTitle"></span><span id="brandHeaderBadge" hidden></span>
 
     <!-- 中央学习 Agent 实时状态指示器 -->
     <div class="hidden md:flex items-center bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 gap-1" id="stateBar">
@@ -771,26 +801,41 @@
 
     <!-- 右侧模式切换与快捷操作 -->
     <div class="flex items-center gap-2">
-      <button type="button" id="taskStatusButton" onclick="openTaskStatus()" class="px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-700 hover:bg-slate-50" aria-live="polite">任务状态</button>
-      <button onclick="openApiModal()" id="apiModeBadge" aria-label="配置模型、搜索与百炼服务" title="配置模型、搜索与百炼服务" class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer">
+
+      <button onclick="openApiModal()" id="apiModeBadge" aria-label="模型设置" title="模型设置" class="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 cursor-pointer">
         <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
         <span id="apiModeLabel">内置零消耗演示 (Mock)</span>
         <i data-lucide="settings-2" class="w-3.5 h-3.5 ml-0.5"></i>
       </button>
 
-      <!-- 移动端右侧问答抽屉切换 -->
-      <button onclick="toggleMobileChat()" class="xl:hidden p-2 rounded-xl bg-indigo-50 text-indigo-600 hover:bg-indigo-100 relative">
-        <i data-lucide="message-square-plus" class="w-5 h-5"></i>
-      </button>
+      <button class="sky-icon" id="skyChat" onclick="Sky.panel('chat')" title="切换 AI 助教" aria-label="切换 AI 助教"><i data-lucide="panel-right"></i></button>
     </div>
   </header>
 
-  <main id="courseHome" class="flex-1 overflow-y-auto bg-slate-50">
-    <div class="max-w-6xl mx-auto px-5 sm:px-10 py-10">
-      <div class="mb-8"><p class="text-xs font-bold tracking-widest text-indigo-500 mb-2">YOUR LEARNING SPACE</p><h1 class="text-3xl font-bold text-slate-900">每一次好奇，都值得学懂。</h1><p class="mt-3 text-slate-500 text-sm">创建一门新课程，或者回到上一次的探索。</p></div>
-      <section class="bg-white rounded-2xl border border-indigo-100 p-6 shadow-sm mb-10">
-        <h2 class="text-lg font-bold mb-3">创建课程</h2><label for="homeTopic" class="text-sm text-slate-500">告诉老师你想学什么，以及你的基础和学习目标</label>
-        <textarea id="homeTopic" rows="3" class="mt-3 w-full rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm outline-none focus:border-indigo-400" placeholder="例如：微分几何入门。我学过高等数学，想用几何直觉理解曲率与曲面，分为三个单元。"></textarea>
+  <aside class="sky-nav" id="skyNav">
+    <button class="sky-logo" onclick="showCourseHome()" aria-label="SJTUKnow 我的课程"><svg width="32" height="32" viewBox="0 0 36 36" fill="currentColor"><path d="M2 6C8 6 13 8 16 12V32C12 28 8 26 2 26Z M20 8L32 1V20L20 27Z M20 30L34 22V26L20 34Z"/></svg><b>SJTU<span>Know</span></b></button>
+    <nav>
+      <button aria-current="page" onclick="Sky.library()"><i data-lucide="library"></i>我的课程</button>
+      <a href="/assignments.html"><i data-lucide="list-checks"></i>作业中心</a>
+      <a href="/graph.html"><i data-lucide="network"></i>知识图谱</a>
+      <a href="/calendar.html"><i data-lucide="calendar-days"></i>学习日历</a>
+    </nav>
+    <section><h2>最近学习</h2><div id="skyRecent"></div></section>
+    <button class="sky-settings" onclick="openApiModal()"><i data-lucide="sliders-horizontal"></i>模型设置</button>
+    <button class="sky-user" onclick="openApiModal()"><span>J</span><div>我的学习空间<small id="skyModel"></small></div></button>
+  </aside>
+  <main id="courseHome" class="flex-1 overflow-y-auto">
+    <div class="sky-home-inner">
+      <div class="sky-row sky-top">
+        <button class="sky-icon sky-mobile" aria-label="切换导航" onclick="Sky.panel('nav')"><i data-lucide="menu"></i></button>
+        <h1>课程工作台</h1>
+        <input type="search" id="skySearch" placeholder="搜索课程" aria-label="搜索课程" hidden>
+        <button class="sky-icon" onclick="Sky.search()" title="搜索课程" aria-label="搜索课程"><i data-lucide="search"></i></button>
+
+      </div>
+      <h2 class="sky-question"><label for="homeTopic">今天想学什么<span>？</span></label></h2>
+      <section class="sky-composer">
+        <textarea id="homeTopic" rows="3" placeholder="输入课程主题、学习目标，或添加你的课件…"></textarea>
         <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
           <div class="flex flex-wrap items-center justify-between gap-2"><label for="homeCoursewareFile" class="text-xs font-semibold text-slate-700">同时上传课件（可选）</label><span class="text-[11px] text-slate-500">文档 / 图片 / 文本 / 代码 · 网页调研与课件原文一起建课</span></div>
           <input id="homeCoursewareFile" type="file" multiple onchange="uploadHomeCourseware(this)" class="mt-3 block min-h-11 w-full text-xs text-slate-600">
@@ -798,9 +843,9 @@
           <div id="homeCoursewareList" class="mt-2 space-y-1" aria-live="polite"></div>
         </div>
         <div class="mt-4 flex flex-wrap gap-4 items-center justify-between">
-          <button type="button" id="openCanvasImport" aria-haspopup="dialog" class="inline-flex px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700">从Canvas导入</button>
-          <button type="button" onclick="openBlankCourseEditor()" class="px-5 py-2.5 rounded-xl border border-indigo-300 text-indigo-700 text-sm font-semibold">创建空白课程，手工建章</button>
-          <button id="homeCreateBtn" onclick="createFromHome()" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">生成课程</button>
+          <button id="skyAttach" type="button" aria-expanded="false" onclick="Sky.attach()"><i data-lucide="paperclip"></i>添加课件</button>
+          <button type="button" id="openCanvasImport" aria-haspopup="dialog"><i data-lucide="link-2"></i>Canvas 导入</button>
+          <button id="homeCreateBtn" onclick="createFromHome()">生成课程</button>
         </div>
         <p id="homeCreateStatus" role="status" class="text-xs text-slate-500"></p>
         <div id="courseGenerationProgress" class="course-generation-progress" data-status="running" hidden role="status" aria-live="polite" aria-atomic="true">
@@ -815,8 +860,14 @@
           <p id="courseGenerationDetail" class="course-generation-detail">开始后会显示后端实际执行的阶段。</p>
         </div>
       </section>
-      <div class="flex items-center justify-between mb-5"><h2 class="text-xl font-bold">已创建课程 <span id="homeCourseCount" class="text-sm text-slate-400 font-normal"></span></h2><div class="flex flex-wrap gap-4 items-center"><button type="button" onclick="openCourseHistory('')" class="text-sm text-indigo-700 font-semibold">全部课程与历史版本</button><a class="text-sm text-indigo-700 font-semibold" href="/calendar.html">学习日历</a></div></div>
-      <div id="homeCourseGrid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+      <div class="sky-shortcuts"><button onclick="openBlankCourseEditor()"><i data-lucide="square-pen"></i>手动建课</button></div>
+      <div class="sky-row sky-course-head">
+        <h2>我的课程 <span id="homeCourseCount"></span></h2>
+        <select id="skySort" aria-label="课程排序"><option value="recent">最近学习</option><option value="created">最新创建</option><option value="name">课程名称</option><option value="progress">学习进度</option></select>
+        <button class="sky-icon" data-layout="grid" title="网格视图" aria-label="网格视图" aria-pressed="true"><i data-lucide="grid-2x2"></i></button>
+        <button class="sky-icon" data-layout="list" title="列表视图" aria-label="列表视图" aria-pressed="false"><i data-lucide="rows-3"></i></button>
+      </div>
+      <div id="homeCourseGrid"></div>
     </div>
   </main>
   <!-- ==================== 主三栏工作区 ==================== -->
@@ -826,30 +877,12 @@
     <aside id="leftSidebar" class="fixed inset-y-14 left-0 z-30 w-80 bg-white border-r border-slate-200 flex flex-col transform -translate-x-full lg:translate-x-0 lg:static transition-transform duration-200 ease-out shrink-0">
       
       <!-- 建课与通识课切换区 -->
-      <div class="p-4 border-b border-slate-100 bg-slate-50/70">
-        <button onclick="showCourseHome()" class="text-xs text-indigo-600 mb-3">‹ 返回全部课程</button>
-        <a id="canvasLessonDirectory" class="text-xs text-indigo-600 mb-3 ml-2" hidden>课次与课件</a>
+      <div class="sky-outline-head">
+        <div class="sky-row"><h2 id="currentCourseName"></h2><button class="sky-icon" onclick="Sky.more()" title="课程选项" aria-label="课程选项"><i data-lucide="ellipsis"></i></button></div>
         <p id="snapshotNotice" hidden class="text-xs text-amber-800 mt-2">当前为 Canvas 自动快照：只读预览，不保存学习进度、笔记或模型操作。<a id="snapshotChaptersLink" class="underline" href="/">进入我的章节学习并保留进度</a></p>
-        <h2 id="currentCourseName" class="text-sm font-bold text-slate-800 leading-relaxed"></h2>
-        <p id="courseVersionBadge" class="text-[11px] text-slate-500 mt-1"></p>
-        <button type="button" onclick="openCourseHistory()" class="text-xs text-indigo-600 mt-2">查看历史版本</button>
-        <button type="button" id="enableChapterButton" onclick="enableChapterMode()" class="text-xs text-indigo-600 mt-2 ml-2" hidden>启用章节模式</button>
-        <div class="flex flex-wrap gap-3 text-xs text-indigo-600 mt-3">
-          <button type="button" id="researchSourcesBtn" onclick="openResearchSources()" class="research-sources-trigger" aria-haspopup="dialog" title="查看本课程检索到的全部参考资料">
-            <i data-lucide="link-2" class="w-3.5 h-3.5"></i>
-            <span>参考资料</span>
-            <span id="researchSourceCount" class="text-slate-400"></span>
-          </button>
-          <button type="button" onclick="openEvidenceCenter()" class="research-sources-trigger" title="查看待采用证据与研究记录">
-            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
-            <span>研究证据</span>
-            <span id="pendingEvidenceCount" class="text-slate-400">(0)</span>
-          </button>
-          <button onclick="openMaterials()">课程资料</button>
-          <button onclick="openNotes()" data-requires-lesson>课堂笔记</button>
-          <button onclick="openReview()">错题记录</button>
-          <button onclick="regenerateUnit()" data-requires-lesson>重生成本单元</button>
-        </div>
+        <div class="sky-row sky-stats"><span id="skyLessonCount"></span><span id="courseProgressText"></span></div>
+        <div class="sky-track"><div id="courseProgressBar"></div></div>
+        <div class="sky-row sky-directory"><span>课程目录</span><button onclick="openMaterials()"><i data-lucide="folder-open"></i>资料</button></div>
       </div>
       <div id="courseBuilder" hidden class="p-4 border-b border-slate-100 bg-slate-50/70">
         <div class="flex items-center justify-between mb-2">
@@ -857,12 +890,6 @@
             <i data-lucide="book-open-check" class="w-3.5 h-3.5 text-indigo-600"></i>
             Craft Courses 课程搭建
           </span>
-          <span class="text-[11px] text-indigo-600 font-semibold" id="courseProgressText">掌握度 30%</span>
-        </div>
-
-        <!-- 进度条 -->
-        <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mb-3">
-          <div id="courseProgressBar" class="h-full bg-gradient-to-r from-indigo-500 to-emerald-500 rounded-full transition-all duration-500" style="width: 30%"></div>
         </div>
 
         <!-- 三门内置跨学科通识演示课切换 Pills -->
@@ -910,31 +937,49 @@
         <!-- 由 JS 动态渲染 -->
       </div>
 
-      <!-- 底部提示 -->
-      <div class="p-3 border-t border-slate-100 bg-slate-50/80 text-[11px] text-slate-500 flex items-center justify-between">
-        <span>本地保存 · 上传资料辅助讲解</span>
-        <span class="font-mono text-slate-400">SJTUKnow v2.0</span>
-      </div>
+      <footer class="sky-footer">
+        <button onclick="openNotes()" data-requires-lesson><i data-lucide="notebook-pen"></i>课堂笔记</button>
+        <button onclick="openReview()"><i data-lucide="book-marked"></i>错题记录</button>
+        <a id="canvasLessonDirectory" class="text-xs text-indigo-600 mb-3 ml-2" hidden><i data-lucide="folder-open"></i>课次与课件</a>
+        <button onclick="openMaterials()" id="skyFiles"><i data-lucide="folder-open"></i>课程资料</button>
+        <details class="sky-menu" id="skyMore"><summary><i data-lucide="ellipsis"></i>更多</summary>
+          <div class="sky-pop">
+          <a id="courseMapLink" href="/graph.html"><i data-lucide="network"></i>知识图谱</a>
+        <button type="button" id="enableChapterButton" onclick="enableChapterMode()" class="text-xs text-indigo-600 mt-2 ml-2" hidden>启用章节模式</button>
+          <button type="button" id="researchSourcesBtn" onclick="openResearchSources()" class="research-sources-trigger" aria-haspopup="dialog" title="查看本课程检索到的全部参考资料">
+            <i data-lucide="link-2" class="w-3.5 h-3.5"></i>
+            <span>参考资料</span>
+            <span id="researchSourceCount" class="text-slate-400"></span>
+          </button>
+          <button type="button" onclick="openEvidenceCenter()" class="research-sources-trigger" title="查看待采用证据与研究记录">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+            <span>研究证据</span>
+            <span id="pendingEvidenceCount" class="text-slate-400">(0)</span>
+          </button>
+          <button onclick="regenerateUnit()" data-requires-lesson>重生成本单元</button>
+          </div>
+        </details>
+      </footer>
     </aside>
 
     <!-- ==================== 中央主区：Whiteboard 动态白板 / 随堂测验区 ==================== -->
     <main class="flex-1 flex flex-col min-w-0 bg-slate-50 relative overflow-hidden">
       
       <!-- 白板顶部面包屑与导出按钮 -->
-      <div class="h-12 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between shrink-0 z-10">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="px-2 py-0.5 text-[11px] font-bold rounded-md bg-indigo-600 text-white shrink-0" id="stageBadge">LECTURE · 白板讲解</span>
-          <h1 class="text-sm font-bold text-slate-800 truncate" id="lessonTitle">第 2 单元：边际效用递减与第二杯半价的秘密</h1>
+      <div class="sky-tabs sky-row">
+        <div class="sky-row" aria-label="学习阶段">
+          <button data-stage="lecture" onclick="switchStage('lecture')"><i data-lucide="book-open"></i>讲解</button>
+          <button data-stage="learn" onclick="switchStage('learn')"><i data-lucide="layers"></i>精读</button>
+          <button data-stage="practice" onclick="switchStage('practice')"><i data-lucide="pen-line"></i>练习</button>
+          <button data-stage="test" onclick="switchStage('test')"><i data-lucide="clipboard-check"></i>测验</button>
         </div>
-
-        <div class="flex items-center gap-2 shrink-0">
-          <span id="stepIndicator" class="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200/70">
-            板书进度 1 / 3
-          </span>
-          <button onclick="exportMarkdown()" data-requires-lesson class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:border-slate-300 transition-all shadow-2xs cursor-pointer">
-            <i data-lucide="download" class="w-3.5 h-3.5 text-indigo-600"></i>
-            <span>导出板书笔记 (.md)</span>
-          </button>
+        <div class="sky-row">
+          <button id="skyFigure" class="sky-icon" onclick="Sky.figures()" title="本讲插图" aria-label="本讲插图" hidden><i data-lucide="image"></i></button>
+          <button class="sky-icon" onclick="exportMarkdown()" data-requires-lesson title="导出板书笔记 (.md)" aria-label="导出板书笔记"><i data-lucide="download"></i></button>
+          <button class="sky-icon" onclick="Sky.more()" title="更多操作" aria-label="更多操作"><i data-lucide="ellipsis"></i></button>
+        </div>
+        <div class="sr-only">
+          <span id="stageBadge"></span><h1 id="lessonTitle"></h1><span id="stepIndicator"></span>
         </div>
       </div>
 
@@ -945,7 +990,7 @@
             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
             <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
           </span>
-          <span><strong>Adapt 模式已触发：</strong>主线板书已暂停，AI 老师正在结合当前板书上下文解答你的追问...</span>
+          <span>讲解已暂停，可以继续追问。</span>
         </div>
         <button onclick="resumeMainLecture()" class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors cursor-pointer">
           <span>继续原课程讲解</span>
@@ -988,8 +1033,7 @@
           </button>
 
           <button onclick="stepForwardBoard()" id="nextStepBtn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer">
-            <span>下一步板书</span>
-            <i data-lucide="step-forward" class="w-3.5 h-3.5"></i>
+            <i data-lucide="step-forward" class="w-3.5 h-3.5"></i><span>下一步</span>
           </button>
 
           <button onclick="replayBoard()" title="清空并重新演绎本节板书" class="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer">
@@ -999,16 +1043,17 @@
 
         <!-- 右侧语音朗读 (TTS) 与语速控制 -->
         <div class="flex items-center gap-2">
-          <button onclick="toggleTTS()" id="ttsBtn" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer">
+          <button onclick="toggleTTS()" id="ttsBtn" title="切换语音讲解" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer">
             <i data-lucide="volume-x" class="w-3.5 h-3.5 text-slate-400" id="ttsIcon"></i>
             <span id="ttsText">语音讲解: 关</span>
           </button>
 
-          <select id="ttsRateSelect" onchange="updateTTSRate()" class="text-xs font-mono bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 focus:outline-none">
+          <select id="ttsRateSelect" aria-label="播放速度" onchange="updateTTSRate()" class="text-xs font-mono bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-700 focus:outline-none">
             <option value="1.0">1.0x</option>
             <option value="1.25" selected>1.25x</option>
             <option value="1.5">1.5x</option>
           </select>
+          <button id="skyFocus" class="sky-icon" onclick="Sky.panel('focus')" title="切换专注模式" aria-label="切换专注模式"><i data-lucide="maximize-2"></i></button>
         </div>
       </div>
     </main>
@@ -1017,30 +1062,24 @@
     <aside id="rightSidebar" class="fixed inset-y-14 right-0 z-30 w-80 sm:w-96 bg-white border-l border-slate-200 flex flex-col transform translate-x-full xl:translate-x-0 xl:static transition-transform duration-200 ease-out shrink-0">
       
       <!-- 顶部标题栏 -->
-      <div class="p-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
-        <div class="flex items-center gap-2">
-          <span class="w-6 h-6 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
-            <i data-lucide="hand" class="w-3.5 h-3.5"></i>
-          </span>
-          <div>
-            <h2 class="text-xs font-bold text-slate-800">学习研究助手 · 证据级回答</h2>
-            <p class="text-[11px] text-slate-500">先查课程与教材，确有必要时才联网补充</p>
-          </div>
-        </div>
-        <button onclick="toggleMobileChat()" class="xl:hidden p-1.5 text-slate-400 hover:text-slate-600">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
+      <div class="sky-ai-title sky-row">
+        <i data-lucide="sparkles"></i><h2>AI 助教</h2>
+        <button class="sky-icon" onclick="Sky.panel('chat')" aria-label="收起助教" title="收起助教"><i data-lucide="panel-right-close"></i></button>
       </div>
-
-      <div class="px-3.5 py-2.5 border-b border-slate-100 bg-white">
+      <div class="sky-chat-tools">
+        <button type="button" id="openSkill" data-requires-lesson onclick="StudySkills.open()"><i data-lucide="blocks"></i>技能</button>
+        <button data-requires-lesson onclick="startGuidedResearch('verify')" title="查证这段内容"><i data-lucide="scan-search"></i>查证</button>
+        <button data-requires-lesson onclick="startGuidedResearch('case')" title="找一个具体案例"><i data-lucide="lightbulb"></i>举例</button>
+        <details class="sky-menu"><summary><i data-lucide="plus"></i>更多</summary>
+        <div class="sky-pop">
         <div class="research-action-grid" aria-label="研究操作">
-          <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('verify')"><i data-lucide="scan-search" class="w-3.5 h-3.5"></i>查证这段内容</button>
           <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('supplement')"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>补充最新资料</button>
           <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('counterexample')"><i data-lucide="split" class="w-3.5 h-3.5"></i>寻找相反观点</button>
-          <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('case')"><i data-lucide="briefcase-business" class="w-3.5 h-3.5"></i>找一个具体案例</button>
           <button type="button" class="research-action" data-requires-lesson onclick="startGuidedResearch('reexplain')"><i data-lucide="book-open" class="w-3.5 h-3.5"></i>换资料重新讲解</button>
           <button type="button" class="research-action" data-requires-lesson onclick="focusResearchQuestion()"><i data-lucide="message-circle-question" class="w-3.5 h-3.5"></i>根据疑问研究</button>
         </div>
+        <div id="quickPromptsContainer"></div>
+        </div></details>
       </div>
 
       <!-- 互动历史消息流 -->
@@ -1055,16 +1094,7 @@
         </div>
       </div>
 
-      <!-- 快捷打断追问建议气泡（随当前课程动态更新） -->
-      <div class="px-3.5 pt-2.5 pb-1.5 border-t border-slate-100 bg-white">
-        <div class="text-[11px] font-medium text-slate-400 mb-1.5 flex items-center gap-1">
-          <i data-lucide="zap" class="w-3 h-3 text-amber-500"></i>
-          <span>点击提问，补充当前板书：</span>
-        </div>
-        <div class="flex flex-col gap-1.5" id="quickPromptsContainer">
-          <!-- 由 JS 根据当前课程动态填充 -->
-        </div>
-      </div>
+
 
       <!-- 底部打断输入表单 -->
       <form onsubmit="handleInterruptSubmit(event)" class="p-3 bg-white border-t border-slate-100">
@@ -1078,15 +1108,14 @@
         <p id="researchScopeHint" class="text-[10px] leading-4 text-slate-500 my-2">不联网，只使用当前课程和已采用证据。</p>
         <div class="relative flex items-end gap-2 bg-slate-100/90 border border-slate-200 rounded-2xl p-1.5 focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
           <textarea 
-            id="interruptInput" data-requires-lesson
+            id="interruptInput" aria-label="向助教提问" data-requires-lesson
             rows="2"
-            placeholder="输入疑问；助手会按你选择的范围查证并回答..."
+            placeholder="随时提问…"
             onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); handleInterruptSubmit(event);}"
             class="flex-1 bg-transparent text-xs text-slate-800 placeholder-slate-400 px-2 py-1.5 resize-none focus:outline-none"
           ></textarea>
           <button type="submit" id="sendInterruptBtn" data-requires-lesson class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-xs font-semibold flex items-center gap-1 shadow-2xs shrink-0 transition-all cursor-pointer">
-            <i data-lucide="search-check" class="w-3.5 h-3.5"></i>
-            <span>研究并回答</span>
+            <i data-lucide="arrow-up"></i><span class="sr-only">研究并回答</span>
           </button>
         </div>
       </form>
@@ -1122,6 +1151,17 @@
     <button type="button" id="canvasTermToggle" aria-expanded="false" aria-controls="canvasTermPicker">其他学期</button>
   </div>
 </dialog>
-<div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"><section class="settings-modal bg-white rounded-2xl shadow-xl" role="dialog" aria-modal="true" aria-labelledby="settingsTitle"><button type="button" onclick="closeApiModal()" class="settings-close" aria-label="关闭服务配置">✕</button><h3 id="settingsTitle" class="font-bold mb-4">模型与服务配置</h3><p id="serverStatus" class="settings-help"></p><form id="settingsForm" onsubmit="saveServiceSettings(event)" autocomplete="off"></form></section></div><div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div><dialog id="workModal" class="rounded-2xl p-6 max-w-3xl w-full shadow-xl border border-slate-200"></dialog><script src="/math-utils.js"></script><script src="/content-utils.js"></script><script src="/original.js"></script><script src="/integration.js"></script><script src="/research-ui.js"></script><script type="module" src="/canvas-import.js"></script>
+<div id="apiModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4"><section class="settings-modal bg-white rounded-2xl shadow-xl" role="dialog" aria-modal="true" aria-labelledby="settingsTitle"><button type="button" onclick="closeApiModal()" class="settings-close" aria-label="关闭模型设置">✕</button><h3 id="settingsTitle" class="font-bold mb-4">模型设置</h3><p id="serverStatus" class="settings-help"></p><form id="settingsForm" onsubmit="saveServiceSettings(event)" autocomplete="off"></form></section></div><div id="toastContainer" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div><dialog id="workModal" class="rounded-2xl p-6 max-w-3xl w-full shadow-xl border border-slate-200"></dialog><script src="/math-utils.js"></script><script src="/content-utils.js"></script><script src="/original.js"></script><script src="/integration.js"></script><script src="/research-ui.js"></script><script src="/sky.js"></script><script src="/study-skills.js"></script><script type="module" src="/canvas-import.js"></script>
+<dialog id="deleteCourseDialog" aria-labelledby="deleteCourseTitle" aria-describedby="deleteCourseDescription">
+  <div class="removeMark"><i data-lucide="trash-2"></i></div>
+  <h2 id="deleteCourseTitle">删除课程？</h2>
+  <strong id="deleteCourseName"></strong>
+  <p id="deleteCourseDescription"></p>
+  <p id="deleteError" role="alert"></p>
+  <div class="removeActions">
+    <button type="button" id="cancelDelete" autofocus>取消</button>
+    <button type="button" id="confirmDelete">确认删除</button>
+  </div>
+</dialog>
 </body>
 </html>

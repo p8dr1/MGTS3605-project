@@ -200,7 +200,7 @@ import {groupCanvasTerms} from "./canvas-terms.js";
       await refreshCourseList();renderHomeCourses();modal.close();
       const card=el("homeCourseGrid").querySelector('[data-open-course="'+imported.id+'"]');
       card?.focus({preventScroll:true});card?.scrollIntoView({block:"nearest"});
-      showToast("已导入《"+imported.title+"》，共 "+imported.fileCount+" 份课件，"+imported.lessonCount+" 课可学习"+(imported.assignmentCount===null?"，作业清单暂未读取":"，已分析 "+imported.assignmentCount+" 项作业"));
+      showToast("已导入《"+imported.title+"》，共 "+imported.fileCount+" 份课件，"+imported.lessonCount+" 课可学习"+(imported.assignmentCount===null?"，作业清单暂未读取":"，已分析 "+imported.assignmentCount+" 项作业")+(imported.fallback?"。"+imported.fallback+" 讲暂用课件摘录，可在课次列表单独重试。":""));
     }catch(e){if(e.code==="CANVAS_UNBOUND")showUnbound();else status.textContent=e.message;if(!modal.open)showToast(e.message);}
     finally{busy=false;el("canvasFileStep").inert=false;el("canvasImportConfirm").disabled=el("canvasImportBack").disabled=false;}
   };

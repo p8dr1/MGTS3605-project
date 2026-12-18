@@ -1,5 +1,5 @@
 import test from "node:test";
-import {groupCanvasTerms} from "../public/canvas-terms.js";
+import {groupCanvasTerms,currentSemester} from "../public/canvas-terms.js";
 import assert from "node:assert/strict";
 import {mkdtemp, readFile, rm, writeFile, unlink} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -40,8 +40,21 @@ print(json.dumps(out))
     assert.notEqual(course.files[0].cacheKey,course.files[1].cacheKey);
     assert.equal(await readFile(path.join(dir,"canvas","files",course.files[1].cacheKey),"utf8"),"2");
     assert.deepEqual(ingest(["2"]).files.map(f=>f.id),["2"]);
-    assert.equal(await readFile(path.join(dir,"requests"),"utf8"),"1\n2\n2\n");
+    assert.equal((await readFile(path.join(dir,"requests"),"utf8")).replaceAll("\r\n","\n"),"1\n2\n2\n");
   }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test("作业中心和日历按本学期筛选课程，旧记录可依据课程代码归类",()=>{
+  const now=Date.parse("2026-12-17T12:00:00Z");
+  const dated={id:"A",term:{id:5,name:"2026-2027 Fall",start_at:"2026-09-01",end_at:"2027-01-30"}};
+  const imported={id:"B",code:"本-(2026-2027-1)-ECON3610",imported:true};
+  const old={id:"C",term:{name:"2025-2026 Fall"}};
+  const ended={id:"D",code:imported.code,term:{id:6,start_at:"2026-03-01",end_at:"2026-07-01"}};
+  const data=[dated,imported,old,ended,{id:"E"}];
+  assert.deepEqual(currentSemester(data,now).courses.map(c=>c.id),["A","B"]);
+  assert.deepEqual(currentSemester([imported,old],now).courses,[imported]);
+  assert.equal(currentSemester([old],now).courses.length,0);
+  assert.equal(data.length,5);
 });
 
 test("本学期按 Canvas 起止日期选择，学期交叠时采用已开始的新学期",()=>{

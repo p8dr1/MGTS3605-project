@@ -110,7 +110,7 @@ function runFrontendTask({ key, label, lock = key, target = captureView() }, wor
   const existing = frontendTasks.get(key);
   if (existing?.status === "running") return existing.promise;
   if (targetLocks.has(lock)) {
-    showToast("该目标已有任务执行中，请在任务状态中查看；仍可切换页面。");
+    showToast("正在处理此操作，请稍后重试。");
     return Promise.resolve(null);
   }
   const task = { id: ++taskSequence, key, label, lock, target, status: "running", created: Date.now() };
@@ -128,51 +128,8 @@ function runFrontendTask({ key, label, lock = key, target = captureView() }, wor
     return null;
   }).finally(() => {
     if (targetLocks.get(lock) === task) targetLocks.delete(lock);
-    renderTaskStatus();
   });
-  renderTaskStatus();
   return task.promise;
-}
-function renderTaskStatus() {
-  const count = [...frontendTasks.values()].filter(t => t.status === "running").length;
-  if (el("taskStatusButton")) el("taskStatusButton").textContent = `任务状态${count ? `（${count} 进行中）` : ""}`;
-  if (el("workModal").open && el("frontendTaskList")) renderTaskList();
-}
-function renderTaskList() {
-  const list = el("frontendTaskList");
-  if (!list) return;
-  list.innerHTML = [...frontendTasks.values()].reverse().map(t => `<article class="border-b py-3"><strong>${escapeHTML(t.label)}</strong><p class="text-xs text-slate-500 mt-1">${escapeHTML(t.status === "running" ? t.progress?.stage || "进行中" : t.status === "failed" ? `失败：${t.error}` : "已完成")}</p>${t.plan ? `<button type="button" class="pdf-action" data-task-plan="${t.id}">重新打开调研计划</button>` : ""}${t.resultCourseId ? `<button type="button" class="pdf-action" data-task-course="${t.id}">打开已生成课程</button>` : t.status === "completed" && t.target.courseId ? `<button type="button" class="pdf-action" data-task-target="${t.id}">查看结果</button>` : ""}</article>`).join("") || '<p class="text-sm">当前页面会话暂无任务。</p>';
-  list.querySelectorAll("[data-task-plan]").forEach(b => b.addEventListener("click", () => {
-    const t = [...frontendTasks.values()].find(t => t.id === Number(b.dataset.taskPlan));
-    if (t?.plan) openResearchPlanEditor(t.plan, t.title, t.provider);
-  }));
-  list.querySelectorAll("[data-task-target]").forEach(b => b.addEventListener("click", () => {
-    const t = [...frontendTasks.values()].find(t => t.id === Number(b.dataset.taskTarget));
-    if (t) openTaskTarget(t);
-  }));
-  list.querySelectorAll("[data-task-course]").forEach(b => b.addEventListener("click", () => {
-    const t = [...frontendTasks.values()].find(t => t.id === Number(b.dataset.taskCourse));
-    if (t?.resultCourseId) loadSavedCourse(t.resultCourseId);
-  }));
-}
-async function openTaskTarget(task) {
-  if (task.chapterId || task.target.chapterId && !task.target.lessonId) {
-    const version = viewVersion + 2;
-    await loadSavedCourse(task.target.courseId);
-    if (viewVersion === version && activeCourse?.id === task.target.courseId && isChapterCourse()) await selectChapter(task.chapterId || task.target.chapterId);
-    return;
-  }
-  // Opening a course advances once for the course and once for its restored lesson.
-  const version = viewVersion + 2;
-  await loadSavedCourse(task.target.courseId, task.target.lessonId);
-  if (viewVersion !== version || activeCourse?.id !== task.target.courseId || appState.activeUnitId !== task.target.lessonId) return;
-  // loadSavedCourse/selectUnit own their navigation generations; only proceed for this result.
-  const stage = task.key.startsWith("deepen:") ? "learn" : task.key.startsWith("practice:") ? "practice" : task.target.stage;
-  if (version === viewVersion && stage && appState.activeStage !== stage) await switchStage(stage);
-}
-function openTaskStatus() {
-  dialog('<h3 class="font-bold mb-2">当前会话任务</h3><p class="text-xs text-slate-500">可自由切换课程、阶段和设置。刷新或离开整个页面后，不保证继续追踪；这里不是持久任务队列。</p><div id="frontendTaskList"></div>');
-  renderTaskList();
 }
 window.addEventListener("beforeunload", (event) => {
   if (![...frontendTasks.values()].some(t => t.status === "running")) return;
@@ -237,7 +194,7 @@ async function uploadHomeCourseware(input) {
   const files = [...(input?.files || [])];
   if (!files.length || homeCoursewareUploadPending) return;
   if (serverMode?.pdfTextbook !== "enabled") {
-    showToast("请先在服务端配置百炼 AccessKey、WORKSPACE_ID 和 LLM_API_KEY");
+    showToast("请配置百炼 AccessKey 和 WORKSPACE_ID，并启用 Magpie 订阅或配置 API 模型");
     input.value = "";
     return;
   }
@@ -524,6 +481,10 @@ function researchSources() {
 function researchSourceKind(source) {
   if (isCanvasLocalSource(source)) return "Canvas 本地固定版本";
   if (source?.kind === "pdf") return source?.imageOnly ? "课件图片证据" : "PDF 教材原文";
+  const kinds = { textbook:"教材", guideline:"官方指引", case:"行业案例", manual:"官方手册" };
+  if (Object.hasOwn(kinds, source.materialType))
+    return kinds[source.materialType] + (source.verification === "indexed-pdf" ? " · 已核对 PDF 版本" : " · 网页原文节选");
+  if (source.verification === "snippet") return "检索摘要";
   const text = [source.title, source.snippet, ...(source.queries || [])].join(" ");
   if (/syllabus|课程大纲|教学大纲|course outline|opencourseware/i.test(text))
     return "课程大纲";
@@ -539,6 +500,15 @@ function researchSourceHost(source) {
   } catch {
     return "";
   }
+}
+function sourcePageLinks(source) {
+  if (source.verification !== "indexed-pdf" || !Array.isArray(source.pageNumbers)) return "";
+  const url = safeExternalUrl(source.url);
+  if (!url || url === "#") return "";
+  return '<div class="flex flex-wrap gap-3 mt-2">' + source.pageNumbers
+    .filter(n => Number.isSafeInteger(n) && n > 0).slice(0, 8)
+    .map(n => '<a class="text-xs text-indigo-700 underline" target="_blank" rel="noopener noreferrer" href="' +
+      escapeHTML(url.split("#")[0]) + '#page=' + n + '">PDF 第 ' + n + ' 页 ↗</a>').join("") + '</div>';
 }
 function unitSourceLink(source) {
   const id = String(source.id || "来源");
@@ -712,9 +682,9 @@ function openResearchSources() {
         escapeHTML(title) +
         '</h4><p class="research-source-host">' +
         escapeHTML(site) +
-        '</p><p class="research-source-snippet">' +
+        '</p><p class="research-source-snippet whitespace-pre-wrap">' +
         escapeHTML(source.snippet || "该来源没有返回摘要，请打开原网页查看。") +
-        '</p></div><a class="research-source-link" href="' +
+        '</p>' + sourcePageLinks(source) + '</div><a class="research-source-link" href="' +
         escapeHTML(safeExternalUrl(source.url)) +
         '" target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开 ' +
         escapeHTML(id + "：" + title) +
@@ -725,7 +695,14 @@ function openResearchSources() {
   dialog(
     '<h3 class="font-bold mb-2">参考资料 <span class="text-sm text-slate-500">' +
       sources.length +
-      ' 项</span></h3><p class="research-source-intro">S 编号为网络资料，点击可访问原网站；Canvas 本地资料仅通过本课程固定版本入口查看，可核对摘录和页码，历史不可用时不会替换为最新文件；M 编号为资料切片编号（不是页码），旧课程仍兼容 P 编号；可核对文件名、章节、独立页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p><div class="research-source-list">' +
+      ' 项</span></h3>' +
+      ((activeCourse.research?.summaryOnly || activeCourse.research?.lookup) && activeCourse.research.report
+        ? '<h4 class="text-sm font-semibold mt-3">调研摘要</h4><p class="research-source-intro whitespace-pre-wrap">' +
+          escapeHTML(activeCourse.research.report) + '</p><p class="text-xs text-slate-500 mb-3">' +
+          (sources.some(s => s.verification === "indexed-pdf") ? "PDF 片段来自预先核对的页码索引。本次已下载原件并比对版本。 " : "") +
+          '请打开原文核对关键结论。</p>'
+        : '<p class="research-source-intro">S 编号为网络资料，点击可访问原网站；Canvas 本地资料仅通过本课程固定版本入口查看，可核对摘录和页码，历史不可用时不会替换为最新文件；M 编号为资料切片编号（不是页码），旧课程仍兼容 P 编号；可核对文件名、章节、独立页码、用途和检索片段。原文按实际检索记录展示，页码只在服务明确返回时显示；最终课程的每项语义支持并未被独立证明，仍请结合教材核对。</p>') +
+      '<div class="research-source-list">' +
       items +
       "</div>",
   );
@@ -821,7 +798,7 @@ function canvasSourceHtml(source) {
     const href = canvasFixedSourceUrl(source);
     const page = Number(source.pageNumber || source.page);
     const pageLabel = Number.isInteger(page) && page > 0 ? `第 ${page} 页` : "页码未返回";
-    return `<details class="mt-4 text-xs text-slate-600"><summary>Canvas 固定版本出处 · ${escapeHTML(source.locator || versionId || source.fileName || "版本未确认")} · ${pageLabel}</summary><p>${escapeHTML(source.fileName || source.name || source.title || "Canvas 本地资料")} · ${escapeHTML(versionId || "未记录固定版本")}</p><p class="whitespace-pre-wrap">${escapeHTML(source.excerpt || source.text || source.snippet || "未返回摘录")}</p>${href ? `<a class="underline" href="${href}${Number.isInteger(page) && page > 0 ? `#page=${page}` : ""}" target="_blank" rel="noopener">查看此固定版本</a>` : '<p>历史版本不可用，不替换为最新文件。</p>'}</details>`;
+    return `<details class="mt-4 text-xs text-slate-600"><summary>Canvas 固定版本出处 · ${escapeHTML([...new Set([source.locator, pageLabel].filter(Boolean))].join(" · "))}</summary><p>${escapeHTML(source.fileName || source.name || source.title || "Canvas 本地资料")} · ${escapeHTML(versionId || "未记录固定版本")}</p><p class="whitespace-pre-wrap">${escapeHTML(source.excerpt || source.text || source.snippet || "未返回摘录")}</p>${href ? `<a class="underline" href="${href}${Number.isInteger(page) && page > 0 ? `#page=${page}` : ""}" target="_blank" rel="noopener">查看此固定版本</a>` : '<p>历史版本不可用，不替换为最新文件。</p>'}</details>`;
   }
   if (activeCourse?.canvas && (isChapterCourse() || activeCourse.readOnlySnapshot) && source?.fileId) return '<p class="text-xs">此旧引用无法确认历史文件版本，文件不可用；不会指向最新文件。</p>';
   const canvas = activeCourse?.canvas;
@@ -849,6 +826,11 @@ function stepsFrom(slides) {
       : rawExplanation;
     const claims = isResearchSupplement && Array.isArray(s.claims) ? s.claims : [];
     const coherentNarration = fullExplanation || bullets.join("\n\n");
+    // 课件的旁白经常只是提纲。保留独立知识点，跳过与正文重复的原文及研究补充。
+    const compact = text => String(text).replace(/\s+/g, "");
+    const points = !isResearchSupplement && fullExplanation && (s.canvasSource || activeCourse?.canvas)
+      ? [...new Set(bullets.filter(text => typeof text === "string" && text.trim() && !compact(fullExplanation).includes(compact(text))))]
+      : [];
     const figureParts = s.pdfFigure ? coherentNarration.split(COURSEWARE_FIGURE_MARKER) : [coherentNarration];
     const hasInlineFigure = figureParts.length === 2;
     const researchEvidenceHtml = claims.length
@@ -861,6 +843,9 @@ function stepsFrom(slides) {
     return {
       stepNumber: i + 1,
       tag: "板书 " + String(i + 1).padStart(2, "0"),
+      points,
+      hideRepeatedCallout: !!fullExplanation,
+      lessonNumber: courseLessons().findIndex(lesson => lesson.id === appState.activeUnitId) + 1,
       title: escapeHTML(s.title),
       narrative: hasInlineFigure ? figureParts[0] : coherentNarration,
       trailingNarrative: hasInlineFigure ? figureParts[1] : "",
@@ -906,8 +891,9 @@ function syncView() {
   }
   if (el("chapterContext")) el("chapterContext").textContent = isChapterCourse(c) ? currentChapter()?.title || "尚未选择章节" : "";
   updateLessonAvailability();
+  window.Sky?.sync(c, courseLessons(c), currentLesson());
 }
-function latestCourseVersions(courses) {
+function courseVersionGroups(courses) {
   const list = (Array.isArray(courses) ? courses : []).filter((course) => course?.id);
   const byId = new Map(list.map((course) => [course.id, course]));
   function chainRoot(course) {
@@ -932,7 +918,10 @@ function latestCourseVersions(courses) {
     if (!groups.has(root)) groups.set(root, []);
     groups.get(root).push(course);
   }
-  return [...groups.values()]
+  return [...groups.values()];
+}
+function latestCourseVersions(courses) {
+  return courseVersionGroups(courses)
     .map((versions) => versions.slice().sort((a, b) =>
       (Number(b.version) || 1) - (Number(a.version) || 1) ||
       String(b.created || "").localeCompare(String(a.created || "")) ||
@@ -1013,6 +1002,7 @@ async function loadSavedCourse(id, requestedLesson) {
     el("currentCourseName").textContent = activeCourse.title;
     el("topicInput").value = activeCourse.title;
     localStorage.setItem("rea_last_course", id);
+    window.Sky?.remember(id);
     syncView();
     el("savedCourses").value = id;
     const lessons = courseLessons(course);
@@ -1097,7 +1087,7 @@ async function showStage(stage, count = 0) {
   }
   if (stage === "learn" && !l.deepSlides && !l.pending) {
     setREAState("reason");
-    el("whiteboardContent").innerHTML = '<div class="p-5 bg-white rounded-xl text-sm">正在生成推导、反例与迁移应用；可切换页面，在任务状态中查看结果。</div>';
+    el("whiteboardContent").innerHTML = '<div class="p-5 bg-white rounded-xl text-sm">正在生成推导、反例与迁移应用…</div>';
     const slides = await runFrontendTask({ key: `deepen:${course.id}:${l.id}`, label: `深度拆解 · ${l.title}`, lock: lessonLock(course.id, l.id), target }, async () => {
       const result = await request(`/courses/${course.id}/deepen`, "POST", { lesson: l.id });
       l.deepSlides = result;
@@ -1105,12 +1095,12 @@ async function showStage(stage, count = 0) {
         const current = activeCourse.units.flatMap(u => u.lessons).find(item => item.id === l.id);
         if (current) current.deepSlides = result;
       }
-      showToast("深度拆解已保存，可在任务状态查看结果");
+      showToast("精读内容已保存");
       return result;
     });
     if (!isCurrentView(target)) return;
     if (!slides) {
-      el("whiteboardContent").innerHTML = '<div class="p-5 text-sm">任务未完成，请在任务状态查看原因。' + button("重试深入讲解", "switchStage('learn')") + '</div>';
+      el("whiteboardContent").innerHTML = '<div class="p-5 text-sm">生成未完成，请重试。' + button("重试深入讲解", "switchStage('learn')") + '</div>';
       setREAState("execute");
       return;
     }
@@ -1133,7 +1123,7 @@ async function showStage(stage, count = 0) {
     return `<li><strong>${status} · ${escapeHTML(decision.sourceLabel || "候选资料")}</strong>：${escapeHTML(decision.reason || "未记录理由")}</li>`;
   }).join("");
   const visualControls = stage === "lecture" && !course.readOnlySnapshot
-    ? `<div class="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950">
+    ? `<div id="skyVisualOptions" hidden class="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-950">
       <div class="flex flex-wrap items-center gap-3"><label for="lessonVisualPolicy" class="font-semibold">本讲插图</label><select id="lessonVisualPolicy" class="min-h-11 rounded-lg border border-indigo-300 bg-white px-3 text-slate-800">
         <option value="auto" ${currentVisualPolicy === "auto" ? "selected" : ""}>自动 · 课件图优先</option><option value="required" ${currentVisualPolicy === "required" ? "selected" : ""}>必须插图（课件或 Web 链接）</option><option value="courseware" ${currentVisualPolicy === "courseware" ? "selected" : ""}>仅使用课件图</option><option value="courseware-required" ${currentVisualPolicy === "courseware-required" ? "selected" : ""}>必须插入上传课件图片</option><option value="web-required" ${currentVisualPolicy === "web-required" ? "selected" : ""}>必须分析 WebSearch 图片</option><option value="none" ${currentVisualPolicy === "none" ? "selected" : ""}>本讲不插图</option>
       </select><button type="button" onclick="refreshLessonVisuals()" class="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white hover:bg-indigo-700">${hasLessonFigure ? "按设置重新选图" : "重新检查并插入图片"}</button></div>
@@ -1141,6 +1131,7 @@ async function showStage(stage, count = 0) {
       ${visualDecisionHtml ? `<details class="mt-2 rounded-lg bg-white p-3"><summary class="min-h-11 cursor-pointer font-semibold text-indigo-700">选图依据与未插入原因</summary><ul class="mt-2 ml-5 list-disc space-y-1 leading-6 text-slate-700">${visualDecisionHtml}</ul></details>` : ""}
     </div>` : "";
   el("whiteboardContent").innerHTML = visualWarning + visualControls;
+  window.Sky?.syncFigures();
   el("interruptBanner").classList.add("hidden");
   setREAState("execute");
   if (count > 0) {
@@ -1258,10 +1249,18 @@ function practiceControls() {
   const practice = currentLesson().practice;
   const selected = practice?.documentIds || (practice?.documentId ? [practice.documentId] : docs.filter(doc => !doc.canvasVersion).map(doc => doc.id));
   const selectedVersions = practice?.versionIds || [];
-  const selector = '<fieldset class="chapter-pdf-selection"><legend>选择本讲资料（PDF / Canvas 均可多选）</legend>' + docs.map(doc => doc.canvasVersion
-    ? canvasVersionHtml(doc, 'data-practice-version', selectedVersions.includes(doc.id))
-    : `<label><input type="checkbox" data-practice-document value="${escapeHTML(doc.id)}" ${selected.includes(doc.id) ? "checked" : ""}>${escapeHTML(doc.name)}</label>`).join("") + (!docs.length ? `<p>${chapterMode ? "本章" : "本讲"}暂无已索引课件</p>` : '') + '</fieldset>';
-  return '<section id="practiceDocuments" class="practice-controls">' + selector + (docs.some(doc => doc.canvasVersion) ? '<label class="settings-check"><input type="checkbox" id="practiceCanvasConsent">我明确同意将所选 Canvas 版本文本发送给已配置模型用于出题；未同意不会发送。</label>' : '') + '<button type="button" class="pdf-action pdf-rebuild-primary practice-generate" onclick="generateLessonPractice(this)" ' + (!docs.length ? "disabled" : "") + '>生成本讲10题（8选择＋2解答）</button><p class="text-xs text-slate-500 mt-2">仅依据所选课件检索出题；多选时10题整体必须实际引用每份资料。解答题对照参考答案自评，不进行 AI 自动评分。' + (!docs.length ? (canvasMode ? '请先完成 Canvas 课件导入。' : '请先在「课程资料」上传并完成 PDF 索引。') : '') + '</p></section>';
+  const selector = '<fieldset class="chapter-pdf-selection"><legend>选择出题课件<small>可多选，最多 8 份</small></legend>' + docs.map(doc => {
+    const canvas=doc.canvasVersion, checked=(canvas?selectedVersions:selected).includes(doc.id);
+    const id=escapeHTML(doc.id);
+    const url="/api/courses/"+encodeURIComponent(activeCourse.id)+"/canvas-materials/"+encodeURIComponent(doc.id)+"/file";
+    const version=canvas?(doc.current?"当前版本":"历史版 · "+doc.id.slice(0,6)):"PDF";
+    return `<div class="quiz-file"><label title="${escapeHTML(canvas?canvasVersionLabel(doc):doc.name)}">
+      <input type="checkbox" ${canvas?'data-practice-version="'+id+'"':'data-practice-document'} value="${id}" ${checked?"checked":""} ${canvas && !canvasVersionReady(doc)?"disabled":""}>
+      <span>${escapeHTML(doc.name)}</span><small>${escapeHTML(version)}</small></label>
+      ${canvas && canvasVersionReady(doc)?'<a target="_blank" rel="noopener" href="'+url+'" title="下载此固定版本">下载 ↗</a>':""}</div>` +
+      (doc.stale?'<p class="text-xs text-amber-700">课件已有更新，请核对所选版本。</p>':"");
+  }).join("") + (!docs.length ? `<p>${chapterMode ? "本章" : "本讲"}暂无已索引课件</p>` : '') + '</fieldset>';
+  return '<section id="practiceDocuments" class="practice-controls">' + selector + (docs.some(doc => doc.canvasVersion) ? '<label class="settings-check"><input type="checkbox" id="practiceCanvasConsent">同意将所选 Canvas 课件文本发送给当前模型用于出题。</label>' : '') + '<button type="button" class="pdf-action pdf-rebuild-primary practice-generate" onclick="generateLessonPractice(this)" ' + (!docs.length ? "disabled" : "") + '>生成本讲10题（8选择＋2解答）</button><p class="text-xs text-slate-500 mt-2">仅根据所选课件出题。选择题自动批改，解答题对照参考答案自评。' + (!docs.length ? (canvasMode ? '请先完成 Canvas 课件导入。' : '请先在「课程资料」上传并完成 PDF 索引。') : '') + '</p></section>';
 }
 async function generateLessonPractice(btn) {
   if (activeCourse?.readOnlySnapshot) return showToast("自动快照只读，请进入我的章节。");
@@ -1272,7 +1271,7 @@ async function generateLessonPractice(btn) {
   if (!documentIds.length && !versionIds.length) return showToast(`请选择${chapterMode ? "本章" : "本讲"}课件`);
   if (documentIds.length + versionIds.length > 8) return showToast("一次练习最多选择 8 份资料，请减少选择");
   if (versionIds.length && !el("practiceCanvasConsent")?.checked) return showToast("请明确同意将 Canvas 文本发送给已配置模型");
-  if (versionIds.length && serverMode?.mode !== "live") return showToast("请先配置模型 key");
+  if (versionIds.length && serverMode?.mode !== "live") return showToast("请先启用 Magpie 订阅或配置 API 模型");
   if (documentIds.length && serverMode?.pdfTextbook !== "enabled") return showToast("包含 PDF 时需先配置百炼");
   const courseId = activeCourse.id, lessonId = currentLesson().id, target = captureView();
   const key = `practice:${courseId}:${lessonId}:${documentIds.slice().sort().join(",")}:${versionIds.slice().sort().join(",")}`;
@@ -1309,6 +1308,28 @@ function practiceSourcesHtml(question, practice) {
     return `<section class="my-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-700"><p><strong>资料切片 ${escapeHTML(source.id)}（编号不是页码） · ${escapeHTML(source.fileName || source.title || "课件")} · ${page}</strong></p>${images}${text ? `<p class="mt-2 font-semibold text-slate-800">对应文字片段</p><p class="whitespace-pre-wrap">${escapeHTML(text)}</p>` : ""}${context ? `<p class="mt-2 font-semibold text-slate-800">同页／邻近文字上下文（不是图片自身文字）</p><p class="whitespace-pre-wrap">${escapeHTML(context)}</p>` : ""}${!text && !context ? '<p class="mt-2 text-slate-500">此切片没有返回文字片段；请结合绑定图片和原课件核对。</p>' : ""}</section>`;
   }).join("") + '</details>';
 }
+function quizTextHtml(value) {
+  const split=globalThis.SJTUKnowMath?.quizParts;
+  if (!split) return escapeHTML(value);
+  return split(value).map((part,index,parts)=>{
+    if (part.tex && globalThis.katex) {
+      try {
+        const html=katex.renderToString(part.tex,{
+          displayMode:part.display,throwOnError:true,trust:false,
+          strict:"ignore",maxSize:20,maxExpand:500
+        });
+        const next=parts[index+1];
+        let punctuation="";
+        if (part.display && next && !next.tex && /^[，。；、：,.?!]/.test(next.text)) {
+          punctuation=next.text[0];
+          next.text=next.text.slice(1);
+        }
+        return '<span class="'+(part.display?"quiz-equation":"quiz-inline")+'">'+html+punctuation+'</span>';
+      } catch { /* Preserve the exact model text if a formula is malformed. */ }
+    }
+    return escapeHTML(part.text).replace(/\n/g,"<br>");
+  }).join("");
+}
 function latestPracticeAttempt(practice) {
   return [...(activeCourse.attempts || [])].reverse().find((a) => a.lesson === currentLesson().id && a.practiceId === practice.id);
 }
@@ -1316,20 +1337,20 @@ function renderLessonPractice(practice, controls) {
   const attempt = latestPracticeAttempt(practice);
   quizAnswers = attempt ? attempt.results.map((r) => r.type === "choice" ? r.selectedIndex : r.selected) : [];
   el("quizBody").innerHTML = controls + '<p class="text-xs text-slate-500 my-3">课件：' + escapeHTML(practice.documentName) + ' · 完整10题 · 引用来自实际检索，内容仍需对照课件核验。</p>' + practice.questions.map((q, i) =>
-    '<article class="practice-question"><h4>' + (i + 1) + '. ' + escapeHTML(q.question) + '</h4>' +
-    (q.type === "choice" ? q.options.map((o, j) => '<button type="button" class="quiz-opt-' + i + ' practice-option ' + (quizAnswers[i] === j ? 'border-indigo-500 bg-indigo-50' : '') + '" onclick="chooseAnswer(' + i + ',' + j + ',this)">' + String.fromCharCode(65 + j) + '. ' + escapeHTML(o) + '</button>').join("") : '<label for="practiceWritten' + i + '" class="text-xs">你的解答</label><textarea id="practiceWritten' + i + '" class="practice-written" maxlength="10000" rows="5" placeholder="写出推理过程与结论">' + escapeHTML(typeof quizAnswers[i] === "string" ? quizAnswers[i] : "") + '</textarea>') + practiceSourcesHtml(q, practice) + '</article>'
+    '<article class="practice-question"><h4>' + (i + 1) + '. ' + quizTextHtml(q.question) + '</h4>' +
+    (q.type === "choice" ? q.options.map((o, j) => '<button type="button" class="quiz-opt-' + i + ' practice-option ' + (quizAnswers[i] === j ? 'border-indigo-500 bg-indigo-50' : '') + '" onclick="chooseAnswer(' + i + ',' + j + ',this)">' + String.fromCharCode(65 + j) + '. ' + quizTextHtml(o) + '</button>').join("") : '<label for="practiceWritten' + i + '" class="text-xs">你的解答</label><textarea id="practiceWritten' + i + '" class="practice-written" maxlength="10000" rows="5" placeholder="写出推理过程与结论">' + escapeHTML(typeof quizAnswers[i] === "string" ? quizAnswers[i] : "") + '</textarea>') + practiceSourcesHtml(q, practice) + '</article>'
   ).join("") + button("提交并查看详细解答", "submitLessonPractice(this)") + '<div id="practiceResult" class="mt-3"></div>';
   if (attempt) renderLessonPracticeResult(attempt, practice);
-  renderMathInContainer(el("quizBody"));
+  el("quizBody").querySelectorAll?.(".practice-source").forEach(source=>renderMathInContainer(source));
 }
 function renderLessonPracticeResult(attempt, practice) {
   el("practiceResult").innerHTML = '<h4>选择题答对 ' + attempt.choiceCorrect + '/8</h4><p class="text-xs">解答题未自动评分，请逐项对照参考答案自评。</p>' + attempt.results.map((r, i) =>
-    '<section class="practice-answer"><h4>' + (i + 1) + '. ' + escapeHTML(r.question) + '</h4>' +
-    (r.type === "choice" ? '<p>' + (r.correct ? '✓ 正确' : '需要复习') + ' · 正确答案：' + escapeHTML(r.answer) + '</p>' : '<p class="whitespace-pre-wrap"><strong>参考答案：</strong>' + escapeHTML(r.referenceAnswer) + '</p>') +
-    '<p class="whitespace-pre-wrap"><strong>详细解析：</strong>' + escapeHTML(r.explanation) + '</p>' +
-    (r.type === "written" ? '<fieldset><legend>对照要点自评（不是自动评分）</legend>' + r.rubric.map((point, j) => '<label class="practice-rubric">' + escapeHTML(point) + '<select data-practice-assessment="' + i + '" data-point="' + j + '"><option value="">请选择</option><option value="met" ' + (r.selfAssessment?.[j] === "met" ? 'selected' : '') + '>已掌握</option><option value="review" ' + (r.selfAssessment?.[j] === "review" ? 'selected' : '') + '>需要复习</option></select></label>').join("") + '</fieldset>' : '') + '</section>'
+    '<section class="practice-answer"><h4>' + (i + 1) + '. ' + quizTextHtml(r.question) + '</h4>' +
+    (r.type === "choice" ? '<p>' + (r.correct ? '✓ 正确' : '需要复习') + ' · 正确答案：' + quizTextHtml(r.answer) + '</p>' : '<p class="whitespace-pre-wrap"><strong>参考答案：</strong>' + quizTextHtml(r.referenceAnswer) + '</p>') +
+    '<p class="whitespace-pre-wrap"><strong>详细解析：</strong>' + quizTextHtml(r.explanation) + '</p>' +
+    (r.type === "written" ? '<fieldset><legend>对照要点自评（不是自动评分）</legend>' + r.rubric.map((point, j) => '<label class="practice-rubric">' + quizTextHtml(point) + '<select data-practice-assessment="' + i + '" data-point="' + j + '"><option value="">请选择</option><option value="met" ' + (r.selfAssessment?.[j] === "met" ? 'selected' : '') + '>已掌握</option><option value="review" ' + (r.selfAssessment?.[j] === "review" ? 'selected' : '') + '>需要复习</option></select></label>').join("") + '</fieldset>' : '') + '</section>'
   ).join("") + '<button type="button" class="pdf-action practice-save-assessment" onclick="savePracticeAssessment(this)">保存解答题自评</button><p class="text-xs">' + (attempt.completed ? '本次练习已完成自评。' : '两道解答题逐项自评后，本讲练习才标记完成。') + '</p>';
-  renderMathInContainer(el("practiceResult"));
+
 }
 async function submitLessonPractice(btn) {
   const p = currentLesson().practice;
@@ -1390,7 +1411,7 @@ renderQuiz = () => {
         .map(
           (q, i) =>
             '<div class="p-4 mb-3 rounded-xl bg-slate-50 border border-slate-200"><p class="text-sm font-semibold">' +
-            escapeHTML(q.question) +
+            quizTextHtml(q.question) +
             "</p>" +
             q.options
               .map(
@@ -1404,7 +1425,7 @@ renderQuiz = () => {
                   ',this)">' +
                   String.fromCharCode(65 + j) +
                   ". " +
-                  escapeHTML(o) +
+                  quizTextHtml(o) +
                   "</button>",
               )
               .join("") +
@@ -1416,7 +1437,7 @@ renderQuiz = () => {
     : activeCourse?.canvas
       ? '<p class="text-sm">这份课件的正文不足以生成更多独立选择题。可在「深度拆解」中对照原文自测。</p>'
       : '<p class="text-sm">本单元尚无题目，请点击「重生成本单元」。</p>');
-  renderMathInContainer(el("quizBody"));
+
 };
 function chooseAnswer(i, j, b) {
   quizAnswers[i] = j;
@@ -1451,16 +1472,16 @@ async function submitQuiz(btn) {
             '">' +
             (r.correct ? "✓ 正确" : "需要复习") +
             " · " +
-            escapeHTML(r.question) +
+            quizTextHtml(r.question) +
             "<p>正确答案：" +
-            escapeHTML(r.answer) +
+            quizTextHtml(r.answer) +
             "</p><p>" +
-            escapeHTML(r.explanation) +
+            quizTextHtml(r.explanation) +
             "</p></div>",
         )
         .join("");
     syncView();
-    renderMathInContainer(el("attemptResult"));
+
   } catch (e) {
     error(e);
   } finally {
@@ -1853,7 +1874,6 @@ async function uploadChapterPdfs(context) {
     let succeeded = 0;
     for (const [index, file] of files.entries()) {
       task.progress = { stage: `上传 ${index + 1}/${files.length}：${file.name}` };
-      renderTaskStatus();
       if (chapterMaterialVisible(context)) el("chapterPdfStatus").textContent = task.progress.stage;
       try {
         if (!/\.pdf$/i.test(file.name)) throw Error("只接受 .pdf 文件");
@@ -1951,7 +1971,6 @@ async function waitForChapterJob(courseId, jobId, task) {
     task.progress = job;
     const state = chapterMaterialsState(courseId, job.unitId);
     state.jobs = jobs;
-    renderTaskStatus();
     if (chapterMaterialModal?.courseId === courseId && chapterMaterialModal.unitId === job.unitId) renderChapterMaterials(chapterMaterialModal);
     if (job.status === "failed") throw Error(job.error || "章节生成失败，已有知识点未修改");
     if (job.status === "completed") {
@@ -1995,7 +2014,7 @@ async function generateChapterKnowledge(context) {
   if (!documentIds.length && !versionIds.length) return showToast("请至少选择一份可用课件或 Canvas 版本");
   if (documentIds.length + versionIds.length > 8) return showToast("一次联合生成最多选择 8 份资料，请减少选择");
   if (documentIds.length && serverMode?.pdfTextbook !== "enabled") return showToast("包含 PDF 时需先配置百炼");
-  if (versionIds.length && serverMode?.mode !== "live") return showToast("Canvas 文本生成需要先配置模型 key");
+  if (versionIds.length && serverMode?.mode !== "live") return showToast("Canvas 文本生成需要先启用 Magpie 订阅或配置 API 模型");
   if (versionIds.length && !el("chapterCanvasConsent")?.checked) return showToast("请明确同意将 Canvas 文本发送给已配置模型");
   const key = `chapter-generate:${context.courseId}:${context.unitId}:${documentIds.slice().sort().join(",")}:${versionIds.slice().sort().join(",")}`;
   return runFrontendTask({ key, label: `生成知识点 · ${context.title}`, lock: `chapter-generate:${context.courseId}:${context.unitId}`, target: { ...captureView(), chapterId: context.unitId } }, async task => {
@@ -2037,8 +2056,8 @@ async function openMaterials(legacy = false) {
     const enabled = serverMode?.pdfTextbook === "enabled";
     const maxMb = Math.round((Number(serverMode?.pdfMaxBytes) || 100e6) / 1e6);
     const notice = enabled
-      ? "阿里云百炼负责 PDF 解析、独立知识库索引和原文检索，DeepSeek 依据真实切片生成课程骨架及最终课程。检索不到可核验原文时会停止，不会按模型记忆补写。"
-      : "PDF 教材模式尚未启用：请在服务端配置阿里云 AccessKey、WORKSPACE_ID 和 LLM_API_KEY，然后重启。配置完成后即可在下方上传并索引 PDF。";
+      ? "阿里云百炼负责 PDF 解析、独立知识库索引和原文检索，所选模型依据真实切片生成课程骨架及最终课程。检索不到可核验原文时会停止，不会按模型记忆补写。"
+      : "PDF 教材模式尚未启用：请启用 Magpie 订阅或配置 API 模型，并完成百炼 AccessKey 和 WORKSPACE_ID 配置。配置完成后即可在下方上传并索引 PDF。";
     dialog(
       '<h3 class="font-bold mb-3">课程资料 · 百炼 PDF</h3><section class="pdf-workflow-section" aria-labelledby="pdfMaterialsTitle"><div class="flex flex-wrap items-center justify-between gap-2"><h4 id="pdfMaterialsTitle" class="text-sm font-bold">PDF 教材模式</h4><span class="text-xs ' +
         (enabled ? "text-emerald-700" : "text-slate-500") +
@@ -2280,17 +2299,24 @@ function openReview() {
 let settingsFormState = null;
 let settingsFocusReturn = null;
 let settingsOpenVersion = 0;
-const settingsLabels = {
-  LLM_API_KEY: "模型 API Key", DEEPSEEK_SEARCH_API_KEY: "DeepSeek 搜索 API Key",
-  TAVILY_API_KEY: "Tavily API Key", BRAVE_SEARCH_API_KEY: "Brave API Key",
-  ALIBABA_CLOUD_ACCESS_KEY_ID: "阿里云 AccessKey ID", ALIBABA_CLOUD_ACCESS_KEY_SECRET: "阿里云 AccessKey Secret",
-};
-function updateApiModeLabel() {
-  el("apiModeLabel").textContent = (serverMode?.settingsRestartRequired ? "待重启 · " : "") +
-    (serverMode?.mode === "live" ? "服务端模型 · " + serverMode.model : "未配置模型 · 示范课");
+function selectModelTab(magpie) {
+  el("useApi").setAttribute("aria-pressed",String(!magpie));
+  el("useMagpie").setAttribute("aria-pressed",String(magpie));
+  el("apiPanel").hidden=magpie;
+  el("magpiePanel").hidden=!magpie;
+  if(magpie) el("apiSecret").value="";
+  el("settingsMessage").textContent="";
 }
-async function settingsRequest(method = "GET", payload) {
-  const response = await fetch("/api/settings", {
+function updateApiModeLabel() {
+  const model = serverMode?.mode === "live"
+    ? (serverMode.magpie ? "Magpie · " : "API · ") + serverMode.model
+    : "未配置模型 · 示范课";
+  el("apiModeLabel").textContent = (serverMode?.settingsRestartRequired ? "待重启 · " : "") + model;
+  const status = el("serverStatus");
+  if (status) status.textContent = model + " · 建课、板书、问答与出题共用所选模型";
+}
+async function settingsRequest(method = "GET", payload, endpoint = "/api/settings") {
+  const response = await fetch(endpoint, {
     method, headers: { "X-HyperKnow-Settings": "1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
     ...(payload ? { body: JSON.stringify(payload) } : {}), cache: "no-store",
   });
@@ -2298,73 +2324,127 @@ async function settingsRequest(method = "GET", payload) {
   if (!response.ok) throw new Error(value.error || "配置操作失败");
   return value;
 }
-function settingsInput(key, label, value, hint = "") {
-  return '<label class="settings-field" for="setting-' + key + '"><span>' + label + '</span><input id="setting-' + key + '" data-setting-value="' + key + '" value="' + escapeHTML(value) + '" maxlength="1000" autocomplete="off">' + (hint ? '<small>' + hint + '</small>' : '') + '</label>';
+
+function magpiePanel(selection, defaultPort = 3425) {
+  return (selection ? '<strong>已启用 · ' + escapeHTML(selection.model) + '</strong>' : '') +
+    '<p class="settings-help">在本机 Magpie 登录 ChatGPT、Claude 或 Copilot 后，检测可用模型。无需在这里填写密钥。 <a href="https://usemagpie.ai/docs/subscriptions" target="_blank" rel="noopener noreferrer">接入说明 ↗</a></p>' +
+    '<div class="magpie-row"><label class="settings-field magpie-port">本机端口<input id="magpiePort" inputmode="numeric" maxlength="5" value="' + (selection?.port || defaultPort) + '"></label>' +
+    '<button type="button" id="magpieDetect" class="magpie-primary">检测模型</button>' +
+    (selection ? '<button type="button" id="magpieDisable">' + (serverMode?.apiConfigured === false ? '返回示范模式' : '切回 API') + '</button>' : '') +
+    '</div><div id="magpiePicker" hidden><label class="settings-field">订阅模型<select id="magpieModel"></select></label>' +
+    '<div class="magpie-row"><button type="button" id="magpieEnable" class="magpie-primary">启用订阅</button>' +
+    '<button type="button" id="magpieTest">测试一次</button><span class="settings-help">测试会发送一句短消息，消耗少量额度。</span></div>' +
+    '<p class="settings-help">启用后，提问和相关课程片段会经 Magpie 发给所选模型。切换后对新请求生效。</p></div>' +
+    '<p id="magpieMessage" class="settings-message" role="status"></p>';
 }
-function settingsSecret(key, state) {
-  return '<div class="settings-field"><label for="setting-' + key + '">' + settingsLabels[key] + '</label><input type="password" id="setting-' + key + '" data-setting-secret="' + key + '" maxlength="4000" autocomplete="off" placeholder="' + (state.secrets[key] ? '已配置，留空保留' : '未配置') + '"><label class="settings-check"><input type="checkbox" data-setting-clear="' + key + '">清除此凭据（重启后也不回退到 .env）</label></div>';
-}
-const protocolLabels = { 'chat-completions': 'OpenAI Chat Completions', responses: 'OpenAI Responses', 'anthropic-messages': 'Anthropic Messages' };
-let providerEditingId = null;
-function renderProviderManager(state) {
-  const profiles = state.profiles || [];
-  return '<fieldset class="settings-group"><legend>模型供应商</legend><p class="settings-help">当前运行：' + escapeHTML(state.runningProfile?.name || '现有配置') + '；下次启动：' + escapeHTML(profiles.find((p) => p.id === state.activeProfileId)?.name || '现有配置') + '。保存或切换后重启生效。</p><div class="provider-list">' + profiles.map((p) => '<article class="provider-card"><strong>' + escapeHTML(p.name) + '</strong><p>' + escapeHTML(protocolLabels[p.protocol] || p.protocol) + ' · ' + escapeHTML(p.model) + '</p><small>' + (p.hasKey ? '密钥已配置' : '未配置密钥') + (p.id === state.activeProfileId ? ' · 下次使用' : '') + '</small><div class="provider-actions"><button type="button" data-provider-edit="' + escapeHTML(p.id) + '">编辑</button><button type="button" data-provider-select="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId ? 'disabled' : '') + '>设为使用项</button><button type="button" data-provider-delete="' + escapeHTML(p.id) + '" ' + (p.id === state.activeProfileId || profiles.length < 2 ? 'disabled' : '') + '>删除</button></div></article>').join('') + '</div><button type="button" class="pdf-action" onclick="editModelProvider()">＋ 新增供应商</button><div id="providerEditor"></div><p id="providerMessage" role="status" class="settings-message"></p></fieldset>';
-}
-function bindProviderActions() {
-  const form = el('settingsForm');
-  form.querySelectorAll('[data-provider-edit]').forEach((b) => b.addEventListener('click', () => editModelProvider(b.dataset.providerEdit)));
-  form.querySelectorAll('[data-provider-select]').forEach((b) => b.addEventListener('click', () => providerOperation({ action: 'select', id: b.dataset.providerSelect }, b)));
-  form.querySelectorAll('[data-provider-delete]').forEach((b) => b.addEventListener('click', () => { if (confirm('删除此供应商的本地配置和密钥？当前运行进程在重启前仍使用启动配置。')) providerOperation({ action: 'delete', id: b.dataset.providerDelete }, b); }));
-}
-function providerInput(key, label, value = '', password = false) {
-  return '<label class="settings-field" for="provider-' + key + '"><span>' + label + '</span><input id="provider-' + key + '" ' + (password ? 'type="password" placeholder="留空保留已有密钥"' : 'value="' + escapeHTML(value) + '"') + ' maxlength="' + (password ? '4000' : '1000') + '" autocomplete="off"></label>';
-}
-function editModelProvider(id) {
-  const p = settingsFormState.profiles.find((item) => item.id === id);
-  providerEditingId = p?.id || null;
-  el('providerEditor').innerHTML = '<section class="provider-editor"><h4>' + (p ? '编辑供应商' : '新增供应商') + '</h4>' + providerInput('name', '名称', p?.name) + '<label class="settings-field" for="provider-protocol"><span>接口协议</span><select id="provider-protocol">' + Object.entries(protocolLabels).map(([key, label]) => '<option value="' + key + '" ' + (p?.protocol === key ? 'selected' : '') + '>' + label + '</option>').join('') + '</select></label>' + providerInput('baseURL', 'API 服务根地址', p?.baseURL || 'https://api.deepseek.com') + '<p class="settings-help">Chat/Responses 填服务商提供的根地址或 /v1；Messages 填根地址或 /v1。不要填 /chat/completions、/responses 或 /messages。供应商必须实际支持所选协议。</p>' + providerInput('model', '默认模型名称', p?.model || '') + providerInput('apiKey', p?.hasKey ? 'API Key（已配置，留空保留）' : 'API Key（未配置）', '', true) + '<label class="settings-check"><input id="provider-clear-key" type="checkbox">清除此供应商密钥</label><details><summary>高级：角色模型（留空继承默认模型）</summary>' + ['planner', 'writer', 'extractor'].map((role) => providerInput(role, { planner: '调研规划模型', writer: '研究回答模型', extractor: '内容提取模型' }[role], p?.models?.[role])).join('') + '</details><div class="settings-actions"><button type="button" onclick="cancelProviderEdit()">取消编辑</button><button type="button" class="pdf-action pdf-rebuild-primary" onclick="saveModelProvider(this)">保存供应商</button></div></section>';
-  el('provider-name').focus();
-}
-function cancelProviderEdit() {
-  if (el('provider-apiKey')) el('provider-apiKey').value = '';
-  el('providerEditor').innerHTML = '';
-  providerEditingId = null;
-}
-async function providerOperation(operation, button) {
-  if (button) button.disabled = true;
-  const version = settingsOpenVersion;
-  try {
-    const state = await settingsRequest('POST', { provider: operation });
-    serverMode.settingsRestartRequired = state.restartRequired;
-    updateApiModeLabel();
-    if (version === settingsOpenVersion && !el('apiModal').classList.contains('hidden')) {
-      renderSettingsForm(state);
-      el('providerMessage').textContent = '供应商配置已保存，重启项目后生效；未进行云端验证。';
+function bindMagpie() {
+  const panel = el("magpiePanel");
+  if (!panel) return;
+  const portInput = el("magpiePort"), picker = el("magpiePicker"), select = el("magpieModel");
+  const message = el("magpieMessage");
+  const show = (text, failed = false) => {
+    message.toggleAttribute("data-error", failed);
+    message.textContent = text;
+  };
+  portInput.oninput = () => { picker.hidden = true; select.replaceChildren(); show(""); };
+  portInput.onkeydown = (event) => {
+    if (event.key === "Enter") { event.preventDefault(); el("magpieDetect").click(); }
+  };
+  select.onchange = () => show("");
+  async function run(action) {
+    const port = Number(portInput.value);
+    if (action !== "disable" && (!/^\d{1,5}$/.test(portInput.value) || port < 1 || port > 65535)) {
+      show("请输入 1 到 65535 之间的本机端口。", true);
+      return;
     }
-  } catch (e) { if (el('providerMessage')) el('providerMessage').textContent = e.message; }
-  finally { if (button?.isConnected) button.disabled = false; }
-}
-async function saveModelProvider(button) {
-  const value = (key) => el('provider-' + key).value;
-  const profile = { ...(providerEditingId ? { id: providerEditingId } : {}), name: value('name'), protocol: value('protocol'), baseURL: value('baseURL'), model: value('model'), apiKey: value('apiKey'), models: Object.fromEntries(['planner', 'writer', 'extractor'].map((role) => [role, value(role)])) };
-  await providerOperation({ action: 'save', profile, clearKey: el('provider-clear-key').checked }, button);
+    const version = settingsOpenVersion;
+    const active = settingsFormState.magpie;
+    const payload = action === "disable" ? { action } : { action, port, model: select.value };
+    if (action === "detect") { picker.hidden = true; select.replaceChildren(); }
+    panel.disabled = true;
+    el("useApi").disabled = true;
+    show({ detect: "正在读取本机模型…", test: "正在测试订阅模型…", enable: "正在启用…", disable: "正在切换…" }[action]);
+    try {
+      const result = await settingsRequest("POST", payload, "/api/settings/magpie");
+      if (action === "enable" || action === "disable") {
+        serverMode = await request("/status");
+        updateApiModeLabel();
+        if (version !== settingsOpenVersion || !panel.isConnected) return;
+        settingsFormState.magpie = result.selection;
+        panel.innerHTML = magpiePanel(result.selection, settingsFormState.magpiePort);
+        bindMagpie();
+        selectModelTab(action === "enable");
+        el("settingsMessage").textContent = action === "enable" ? "新请求已切换到订阅模型。" :
+          (serverMode.mode === "live" ? "已切回 API。" : "已返回示范模式。");
+        return;
+      }
+      if (version !== settingsOpenVersion || !panel.isConnected) return;
+      if (action === "test") { show("模型已回复，测试成功。"); return; }
+      if (!result.models.length) {
+        show("已连接 Magpie，未找到可用的订阅模型。请在 Magpie 登录订阅并启用模型后重新检测。", true);
+        return;
+      }
+      const names = { codex: "ChatGPT", claude: "Claude", copilot: "GitHub Copilot", gemini: "Gemini", antigravity: "Antigravity" };
+      for (const id of result.models) {
+        select.add(new Option((names[id.split("/")[0]] || "订阅") + " · " + id, id));
+      }
+      if (active?.port === port && result.models.includes(active.model)) select.value = active.model;
+      picker.hidden = false;
+      show("检测到 " + result.models.length + " 个订阅模型。");
+    } catch (err) { show(err.message, true); }
+    finally { panel.disabled = false; if (panel.isConnected) el("useApi").disabled = false; }
+  }
+  el("magpieDetect").onclick = () => run("detect");
+  el("magpieTest").onclick = () => run("test");
+  el("magpieEnable").onclick = () => run("enable");
+  if (el("magpieDisable")) el("magpieDisable").onclick = () => run("disable");
 }
 function renderSettingsForm(state) {
   settingsFormState = state;
-  const v = state.values;
-  el("settingsForm").innerHTML = '<p class="settings-notice">本机共享配置，不是多用户独立账号。保存到本地 data/settings.json，优先于 .env，重启后生效。密钥以明文存储在本机文件，请保护电脑和备份。</p>' +
-    '<p id="settingsRestartNotice" class="settings-notice" ' + (state.restartRequired ? '' : 'hidden') + '>配置已保存，请关闭启动窗口后重新运行 start.bat。当前请求仍使用原配置；保存不会验证密钥、额度或自动调用云端。</p>' +
-    renderProviderManager(state) +
-    '<details class="settings-group"><summary>搜索服务配置</summary><label class="settings-field" for="setting-SEARCH_PROVIDER"><span>搜索提供商</span><select id="setting-SEARCH_PROVIDER" data-setting-value="SEARCH_PROVIDER">' +
-    [["auto", "自动选择"], ["deepseek", "DeepSeek"], ["tavily", "Tavily"], ["brave", "Brave"], ["duckduckgo", "DuckDuckGo"]].map(([key, label]) => '<option value="' + key + '" ' + (v.SEARCH_PROVIDER === key ? 'selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
-    ['COURSE_SEARCH_ENABLED', 'SEARCH_FETCH_PAGES'].map((key) => '<label class="settings-check"><input type="checkbox" data-setting-boolean="' + key + '" ' + (v[key] ? 'checked' : '') + '>' + (key === 'COURSE_SEARCH_ENABLED' ? '启用课程联网检索' : '读取网页正文') + '</label>').join('') +
-    '<p class="settings-help">DeepSeek 搜索仅在选中 Chat Completions 协议且主 API 地址为官方 DeepSeek 时复用主密钥；其它情况请填写独立搜索密钥。密钥只发送给对应服务商。</p>' +
-    ['DEEPSEEK_SEARCH_API_KEY', 'TAVILY_API_KEY', 'BRAVE_SEARCH_API_KEY'].map((key) => settingsSecret(key, state)).join('') + '</details>' +
-    '<details class="settings-group"><summary>百炼 PDF 配置</summary><p class="settings-help">用于文档解析、索引和原文检索，索引服务可能单独收费。已填写不代表权限或额度可用。</p>' +
-    settingsSecret('ALIBABA_CLOUD_ACCESS_KEY_ID', state) + settingsSecret('ALIBABA_CLOUD_ACCESS_KEY_SECRET', state) +
-    settingsInput('WORKSPACE_ID', '百炼业务空间 ID', v.WORKSPACE_ID) + '<label class="settings-field" for="setting-BAILIAN_ENDPOINT"><span>百炼区域</span><select id="setting-BAILIAN_ENDPOINT" data-setting-value="BAILIAN_ENDPOINT"><option value="bailian.cn-beijing.aliyuncs.com">北京（bailian.cn-beijing.aliyuncs.com）</option></select></label><p class="settings-help">页面首版仅支持北京区域，不接受自定义百炼地址，避免泄漏凭据。</p></details>' +
-    '<p id="settingsMessage" role="status" class="settings-message"></p><div class="settings-actions"><button type="button" onclick="closeApiModal()" class="pdf-action">取消</button><button type="submit" id="saveSettingsBtn" class="pdf-action pdf-rebuild-primary">保存搜索与百炼（重启生效）</button></div>';
-  bindProviderActions();
+  const api = state.api;
+  el("settingsForm").innerHTML =
+    '<div class="model-tabs" role="group" aria-label="模型连接方式"><button type="button" id="useApi">API 密钥</button><button type="button" id="useMagpie">Magpie 订阅</button></div>' +
+    '<fieldset id="apiPanel"><p class="settings-notice">本机服务将请求发送给所选供应商，按供应商的规则计费。</p>' +
+    '<label class="settings-field">供应商<select id="apiProvider"></select></label>' +
+    '<label class="settings-field">模型名称<input id="apiModel" autocomplete="off" maxlength="200"></label>' +
+    '<label class="settings-field">API Key<input id="apiSecret" type="password" autocomplete="off" maxlength="4000"></label>' +
+    '<div class="settings-actions">' + (api.temporary ? '<button type="button" class="pdf-action" id="restoreApi">清除临时密钥并恢复启动配置</button>' : '') +
+    '<button type="submit" id="saveSettingsBtn" class="pdf-action pdf-rebuild-primary">本次启用</button></div>' +
+    '<p class="settings-help">本机所有标签页共用。新密钥仅保存在服务内存中，重启后恢复启动配置。</p></fieldset>' +
+    '<fieldset id="magpiePanel" class="magpie-panel">' + magpiePanel(state.magpie, state.magpiePort) + '</fieldset>' +
+    '<p id="settingsMessage" role="status" class="settings-message"></p>';
+  const provider = el("apiProvider"), key = el("apiSecret");
+  for (const item of api.providers) provider.add(new Option(item.name+" · "+item.domain,item.id));
+  provider.value = api.provider;
+  provider.onchange = () => {
+    const preset=api.providers.find(p=>p.id===provider.value);
+    el("apiModel").value=preset.model;
+    key.value="";
+    key.placeholder=preset.hasKey?"已有密钥，留空继续使用":"输入本次使用的 API Key";
+    el("settingsMessage").textContent="";
+  };
+  provider.onchange();
+  el("useApi").onclick=()=>selectModelTab(false);
+  el("useMagpie").onclick=()=>selectModelTab(true);
+  if(el("restoreApi")) el("restoreApi").onclick=()=>activateApi({action:"restore"});
+  selectModelTab(Boolean(state.magpie));
+  bindMagpie();
+}
+async function activateApi(payload) {
+  const version = settingsOpenVersion;
+  const form=el("settingsForm");
+  const controls=[...form.querySelectorAll("button:not(:disabled), input:not(:disabled), select:not(:disabled)")];
+  controls.forEach(control=>control.disabled=true);
+  try {
+    const result=await settingsRequest("POST",payload,"/api/settings/api");
+    serverMode=await request("/status");
+    updateApiModeLabel();
+    if(version!==settingsOpenVersion) return;
+    renderSettingsForm({...settingsFormState, api:result.api, magpie:null});
+    el("settingsMessage").textContent=payload.action==="restore"?"已恢复启动配置。":"已启用 API，新请求立即生效。";
+  } catch(error) {
+    if(version===settingsOpenVersion) el("settingsMessage").textContent=error.message;
+  } finally { controls.forEach(control=>control.disabled=false); }
 }
 openApiModal = async () => {
   modalVersion++;
@@ -2373,8 +2453,15 @@ openApiModal = async () => {
   el("apiModal").classList.remove("hidden");
   el("apiModal").querySelector('.settings-close')?.focus();
   el("settingsForm").innerHTML = '<p role="status">正在读取配置…</p>';
-  el("serverStatus").textContent = '当前运行：' + (serverMode?.mode === 'live' ? serverMode.model : '示范模式') + '；PDF：' + (serverMode?.pdfTextbook === 'enabled' ? '已启用' : '未启用');
-  try { const state = await settingsRequest(); if (version === settingsOpenVersion && !el("apiModal").classList.contains("hidden")) renderSettingsForm(state); }
+  updateApiModeLabel();
+  try {
+    const [state, status] = await Promise.all([settingsRequest(), request("/status")]);
+    if (version === settingsOpenVersion && !el("apiModal").classList.contains("hidden")) {
+      serverMode = status;
+      updateApiModeLabel();
+      renderSettingsForm(state);
+    }
+  }
   catch (e) { if (version === settingsOpenVersion) el("settingsForm").textContent = e.message; }
 };
 function closeApiModal() {
@@ -2395,24 +2482,8 @@ window.addEventListener("keydown", (event) => {
 });
 async function saveServiceSettings(event) {
   event.preventDefault();
-  const form = el("settingsForm"), button = el("saveSettingsBtn");
-  if (!button || button.disabled || !settingsFormState) return;
-  const values = {}, secrets = {}, clearSecrets = [];
-  form.querySelectorAll('[data-setting-value]').forEach((input) => { values[input.dataset.settingValue] = input.value; });
-  form.querySelectorAll('[data-setting-boolean]').forEach((input) => { values[input.dataset.settingBoolean] = input.checked; });
-  form.querySelectorAll('[data-setting-secret]').forEach((input) => { if (input.value) secrets[input.dataset.settingSecret] = input.value; });
-  form.querySelectorAll('[data-setting-clear]:checked').forEach((input) => clearSecrets.push(input.dataset.settingClear));
-  button.disabled = true;
-  try {
-    const state = await settingsRequest('POST', { values, secrets, clearSecrets });
-    serverMode.settingsRestartRequired = state.restartRequired;
-    updateApiModeLabel();
-    if (!el("apiModal").classList.contains("hidden")) {
-      renderSettingsForm(state);
-      el("settingsMessage").textContent = state.restartRequired ? '已保存。请重启项目后使用新配置，保存未进行云端验证。' : '配置已保存，与当前启动配置一致。';
-    }
-  } catch (e) { if (el("settingsMessage")) el("settingsMessage").textContent = e.message; }
-  finally { if (button.isConnected) button.disabled = false; }
+  if (!settingsFormState || el("apiPanel").hidden || el("saveSettingsBtn").disabled) return;
+  return activateApi({provider:el("apiProvider").value,model:el("apiModel").value.trim(),key:el("apiSecret").value.trim()});
 }
 window.addEventListener("DOMContentLoaded", async () => {
   try {
@@ -2420,7 +2491,18 @@ window.addEventListener("DOMContentLoaded", async () => {
     serverMode = await request("/status");
     updateApiModeLabel();
     const params = new URLSearchParams(location.search);
-    if (/^canvas-[1-9]\d{0,15}$/.test(params.get("course") || "") && (params.has("lesson") || params.get("chapters") === "1")) {
+    if (params.get("connect")==="canvas") {
+      history.replaceState(null,"","/");
+      await showCourseHome();
+      el("openCanvasImport")?.click();
+    } else if (params.has("study")) {
+      await refreshCourseList();
+      const id=params.get("study");
+      if (allSavedCourses.some(item=>item.id===id)){
+        history.replaceState(null,"","/");
+        await loadSavedCourse(id,params.get("lesson") || undefined);
+      } else await showCourseHome();
+    } else if (/^canvas-[1-9]\d{0,15}$/.test(params.get("course") || "") && (params.has("lesson") || params.get("chapters") === "1")) {
       await refreshCourseList();
       await loadSavedCourse(params.get("course"), params.get("lesson") || undefined);
     } else await showCourseHome();
@@ -2434,6 +2516,7 @@ exportMarkdown = () => {
   const l = currentLesson();
   if (!l) return showToast("请先选择一个知识点");
   const blocks = Array.from(el("whiteboardContent").children)
+    .filter(x => x.id !== "skyVisualOptions")
     .map((x) => x.innerText)
     .join("\n\n");
   const text =
@@ -2456,6 +2539,7 @@ function setPageView(view) {
   document.body.dataset.view = view;
   el("courseHome").hidden = view !== "home";
   el("courseWorkspace").hidden = view === "home";
+  window.Sky?.resetPanels();
 }
 async function showCourseHome() {
   const version = beginNavigation();
@@ -2483,51 +2567,48 @@ async function showCourseHome() {
 }
 function renderHomeCourses() {
   if (document.body.dataset.view !== "home") return;
-  el("homeCourseCount").textContent = "(" + savedCourses.length + ")";
-  el("homeCourseGrid").innerHTML =
-    savedCourses
-      .map((c, i) => {
-        const total = c.lessonCount * 4;
-        const done = c.completedStages;
-        const pct = Math.round((done / Math.max(total, 1)) * 100);
-        return (
-          '<button data-open-course="' +
-          c.id +
-          '" class="text-left bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:border-indigo-300 hover:shadow-md transition-all flex flex-col"><div class="h-24 w-full bg-gradient-to-br ' +
-          [
-            "from-indigo-50 to-violet-100",
-            "from-sky-50 to-indigo-100",
-            "from-emerald-50 to-teal-100",
-          ][i % 3] +
-          ' p-5 flex items-center justify-between"><span class="text-3xl text-indigo-500">' +
-          ["∑", "◇", "∫"][i % 3] +
-          '</span><span class="text-xs bg-white/80 rounded-full px-3 py-1 text-slate-600">' +
-          (c.canvas ? "Canvas 课程" : c.seedKey ? "内置示范课" : "我的课程") +
-          '</span></div><div class="p-5 flex-1 w-full"><h3 class="font-bold text-base text-slate-900 mb-2">' +
-          escapeHTML(c.title) +
-          '</h3><p class="text-xs text-slate-500 mb-5 leading-relaxed">' +
-          (c.canvas ? c.canvas.fileCount + " 份课件" + (c.unitCount ? " · " + c.unitCount + " 课" : "") : c.unitCount +
-          " 个章节/单元 · " +
-          (c.description
-            ? escapeHTML(c.description.slice(0, 90))
-            : "讲解、练习与一对一追问")) +
-          (c.canvas ? '</p><span class="text-xs text-indigo-600 font-semibold">选择课次 →</span></div></button>' :
-          '</p><div class="h-1 bg-slate-100 rounded-full overflow-hidden"><div class="h-full bg-indigo-500" style="width:' +
-          pct +
-          '%"></div></div><div class="flex justify-between text-xs mt-3"><span class="text-slate-400">学习进度 ' +
-          pct +
-          '%</span><span class="text-indigo-600 font-semibold">' +
-          (done ? "继续学习" : "进入课程") +
-          "</span></div></div></button>")
-        );
-      })
-      .join("") ||
-    '<p class="text-slate-500">还没有课程，在上方创建你的第一门课程。</p>';
-  el("homeCourseGrid")
-    .querySelectorAll("[data-open-course]")
-    .forEach((b) =>
-      b.addEventListener("click", () => loadSavedCourse(b.dataset.openCourse)),
-    );
+  Sky.courses(savedCourses);
+}
+function confirmCourseRemoval(id) {
+  const course=savedCourses.find(c=>c.id===id);
+  const family=courseVersionGroups(allSavedCourses).find(group=>group.some(c=>c.id===id));
+  if (!course || !family) return;
+  const ids=family.map(c=>c.id);
+  const modal=el("deleteCourseDialog"), cancel=el("cancelDelete"), remove=el("confirmDelete");
+  el("deleteCourseName").textContent=course.title;
+  el("deleteCourseDescription").textContent="将删除"+(ids.length>1?"这门课的全部 "+ids.length+" 个版本":"这门课")+"及相关的笔记、问答和学习记录，无法撤销。"+
+    (family.some(c=>c.canvas || c.webMaterials)?"不会修改 Canvas 原课或作业，作业中心和日历仍会同步。":"");
+  const message=el("deleteError");
+  message.textContent="";
+  cancel.onclick=()=>modal.close();
+  modal.oncancel=e=>{if(remove.disabled)e.preventDefault();};
+  remove.onclick=async()=>{
+    if ([...frontendTasks.values()].some(t=>t.status==="running" && ids.includes(t.target?.courseId))){
+      message.textContent="课程还在处理中，请稍后再删除。";return;
+    }
+    cancel.disabled=remove.disabled=true;
+    remove.textContent="删除中…";
+    try {
+      const query=new URLSearchParams(ids.map(v=>["version",v]));
+      await request("/courses/"+encodeURIComponent(id)+"?"+query,"DELETE");
+      Sky.forget(ids);
+      ++courseListVersion;
+      allSavedCourses=allSavedCourses.filter(c=>!ids.includes(c.id));
+      savedCourses=latestCourseVersions(allSavedCourses);
+      modal.close();
+      renderHomeCourses();
+      showToast("课程已删除");
+      try { await refreshCourseList(); renderHomeCourses(); }
+      catch { showToast("已删除，请刷新页面更新课程列表"); }
+    } catch(err) {
+      message.textContent=err.message || "删除失败，请稍后重试。";
+    } finally {
+      cancel.disabled=remove.disabled=false;
+      remove.textContent="确认删除";
+    }
+  };
+  modal.showModal();
+  cancel.focus();
 }
 function openBlankCourseEditor() {
   dialog('<h3 class="font-bold mb-3">创建空白课程</h3><p class="text-xs text-slate-500">先命名课程，再手工建章、添加多份课件。不会自动生成内容或迁移 Canvas。</p><label for="blankCourseTitle">课程名称</label><input id="blankCourseTitle" class="chapter-input" maxlength="180" placeholder="例如：线性代数复习"><button type="button" id="createBlankCourseButton" class="pdf-action pdf-rebuild-primary">创建空白课程</button>');
@@ -2548,30 +2629,11 @@ async function createBlankCourse(opening = modalVersion) {
       dialog(`<h3 class="font-bold mb-3">空白课程已创建</h3><p class="text-sm">${escapeHTML(title)} 已保存。打开后可以手工命名第一章。</p><button type="button" id="openBlankCourseButton" class="pdf-action pdf-rebuild-primary">打开课程并建章</button>`);
       el("openBlankCourseButton").addEventListener("click", () => loadSavedCourse(course.id));
     }
-    showToast("空白课程已保存，可从课程列表或任务状态打开");
+    showToast("空白课程已保存，可从课程列表打开");
     return course;
   });
 }
-function courseVersionGroup(courseId) {
-  const byId = new Map(allSavedCourses.map(course => [course.id, course]));
-  function ancestors(id) {
-    const ids = new Set();
-    while (id && !ids.has(id)) { ids.add(id); id = byId.get(id)?.versionOf; }
-    return ids;
-  }
-  const target = ancestors(courseId);
-  return allSavedCourses.filter(course => [...ancestors(course.id)].some(id => target.has(id))).sort((a, b) => (Number(b.version) || 1) - (Number(a.version) || 1));
-}
-async function openCourseHistory(courseId = activeCourse?.id || "") {
-  const target = captureView(), opening = modalVersion;
-  try {
-    if (!allSavedCourses.length) await refreshCourseList();
-    if (!isCurrentView(target) || opening !== modalVersion) return;
-    const courses = courseId ? courseVersionGroup(courseId) : allSavedCourses;
-    dialog(`<h3 class="font-bold mb-3">${courseId ? "课程历史版本" : "全部课程与历史版本"}</h3><p class="text-xs text-slate-500">首页只展示每门课程的最新版本；这里保留全部版本入口。打开不会迁移或覆盖课程。</p><div class="course-history-list">${courses.map(course => `<article><h4>${escapeHTML(course.title)}</h4><p>版本 ${Number(course.version) || 1}${course.versionNote ? " · " + escapeHTML(course.versionNote) : ""}${course.canvas ? " · Canvas 课程" : ""}</p><button type="button" class="pdf-action" data-history-course="${escapeHTML(course.id)}">打开此版本</button></article>`).join("") || '<p>暂无历史版本。</p>'}</div>`);
-    el("workModal").querySelectorAll('[data-history-course]').forEach(node => node.addEventListener("click", () => loadSavedCourse(node.dataset.historyCourse)));
-  } catch (e) { error(e); }
-}
+
 async function createFromHome() {
   const topic = el("homeTopic").value.trim();
   if (!topic) {

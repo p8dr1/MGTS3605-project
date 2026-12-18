@@ -1,5 +1,7 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Canvas 作业辅导 · 学习助手</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/canvas-theme.css"><link rel="stylesheet" href="/canvas.css"><script defer src="/canvas-activities.js"></script><script defer src="/canvas-status.js"></script><script defer src="/canvas-upload.js"></script><script defer src="/canvas-ui.js"></script><script defer src="/canvas-updates.js"></script></head>
-<body><header><div class="top"><a href="/">← 学习助手</a><span>上海交通大学 Canvas</span></div></header>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Canvas 作业辅导 · SJTUKnow</title><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23315ef7' d='M2 6C8 6 13 8 16 12V32C12 28 8 26 2 26Z M20 8L32 1V20L20 27Z M20 30L34 22V26L20 34Z'/%3E%3C/svg%3E"><link rel="stylesheet" href="/canvas-theme.css"><link rel="stylesheet" href="/canvas.css"><script defer src="/canvas-activities.js"></script><script defer src="/canvas-status.js"></script><script defer src="/canvas-upload.js"></script><script defer src="/canvas-ui.js"></script><script defer src="/canvas-updates.js"></script><style>.lessonRepair{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 4px 14px}.lessonRepair small{color:#92400e}.lessonRepair button{font-size:13px;padding:7px 12px;min-height:36px}</style><link rel="stylesheet" href="/hub.css"></head>
+<body class="hub directory"><header class="hub-head"><div class="hub-nav">
+<a class="hub-logo" href="/"><svg width="30" height="30" viewBox="0 0 36 36" fill="currentColor" aria-hidden="true"><path d="M2 6C8 6 13 8 16 12V32C12 28 8 26 2 26Z M20 8L32 1V20L20 27Z M20 30L34 22V26L20 34Z"/></svg><b>SJTU<span>Know</span></b></a>
+<nav aria-label="工作台"><a aria-current="page" href="/">我的课程</a><a href="/assignments.html">作业中心</a><a href="/graph.html">知识图谱</a><a href="/calendar.html">学习日历</a></nav><a id="back" href="/">← 返回首页</a></div></header>
 <main><section class="intro"><div><p class="eyebrow" id="courseCategory">作业与课件</p><h1 id="courseHeading">作业辅导</h1><p id="courseSubtitle">选一道作业，找到它用到的讲义，再开始第一步。</p></div><div class="courseActions"><div class="updateControls" id="updateControls" hidden><button type="button" class="quiet" id="checkUpdates">检查更新</button><button type="button" id="updateBubble" aria-haspopup="dialog" aria-controls="updateDetails" hidden></button></div><button type="button" class="quiet" id="manualUpload" aria-haspopup="dialog" hidden>手动上传</button><a id="calendarLink" class="calendarLink" href="/calendar.html">学习日历</a></div></section>
 <p class="updateStatus" id="updateStatus" role="status" aria-live="polite" hidden></p>
 <p id="notice" role="status" aria-live="polite"></p><section class="card" id="picker" hidden><label for="assignment">选择作业</label><select id="assignment" disabled><option>正在读取作业…</option></select></section>
@@ -11,8 +13,8 @@
 <label for="submission">选择待检查文件</label><input type="file" id="submission">
 <p id="checkStatus" role="status" aria-live="polite"></p><div id="checkItems"></div></section></section>
 <section class="card" id="canvasLessons" hidden aria-labelledby="courseLessonsTitle">
-<div class="row"><h2 id="courseLessonsTitle">选择一课开始学习</h2><small id="lessonCount" role="status"></small></div>
-<p><a id="myChapters" class="calendarLink" href="/">我的章节 / 启用手工章节 →</a></p><p>下方保留 Canvas 自动课次快照；手工章节及学习进度请进入「我的章节」。</p><div id="lessonList"></div></section>
+<div class="row"><h2 id="courseLessonsTitle">课程目录</h2><small id="lessonCount" role="status"></small></div>
+<p><a id="myChapters" class="calendarLink" href="/">我的章节 →</a></p><p>手工编排课次或管理章节，请进入「我的章节」。</p><div id="lessonList"></div></section>
 <section class="card" id="importedMaterials" hidden><details><summary id="importedFileCount">已导入课件</summary><ul id="importedFileList"></ul></details></section>
 <section class="card" id="library"><h2>打开作业</h2><div id="saved"></div><button class="quiet" id="demo">查看自编示例</button></section>
 </main>

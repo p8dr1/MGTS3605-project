@@ -70,6 +70,40 @@ function profileValues(p) {
 }
 const publicProfile = ({ apiKey, ...p }) => ({ ...p, hasKey: Boolean(apiKey) });
 
+// Only these fixed destinations and the server's startup endpoint can receive a key.
+const apiPresets = [
+  {id:"deepseek", name:"DeepSeek", base:"https://api.deepseek.com", protocol:"chat-completions", model:"deepseek-flash"},
+  {id:"openai", name:"OpenAI", base:"https://api.openai.com/v1", protocol:"responses", model:"gpt-5-mini"},
+  {id:"qwen", name:"通义千问", base:"https://dashscope.aliyuncs.com/compatible-mode/v1", protocol:"chat-completions", model:"qwen-plus"},
+  {id:"anthropic", name:"Anthropic", base:"https://api.anthropic.com", protocol:"anthropic-messages", model:""}
+];
+
+export function createApiSession(startup) {
+  const providers = apiPresets.slice();
+  const match = providers.find(p=>p.base===startup.base && p.protocol===startup.protocol);
+  if (!match) providers.unshift({id:"startup",name:"原有配置",base:startup.base,protocol:startup.protocol,model:startup.model});
+  const original = {...startup, provider:match?.id || "startup", name:match?.name || "原有配置"};
+  let current = original;
+  function describe() {
+    return {provider:current.provider, model:current.model, temporary:current!==original,
+      providers:providers.map(({id,name,base,model})=>({
+        id,name,domain:new URL(base).host,model:current.provider===id?current.model:original.provider===id?original.model:model,
+        hasKey:Boolean((current.provider===id ? current : original.provider===id ? original : null)?.key)
+      }))};
+  }
+  function activate(input) {
+    if(input?.action==="restore"){current=original;return;}
+    const preset=providers.find(p=>p.id===input?.provider);
+    if(!preset) throw invalid("请选择有效的供应商");
+    const model=validateValue("LLM_MODEL",input.model);
+    const key=validateSecret(input.key ?? "") || (current.provider===preset.id ? current.key : original.provider===preset.id ? original.key : "");
+    if(!key) throw invalid("请填写该供应商的 API Key");
+    current={provider:preset.id,name:preset.name,protocol:preset.protocol,base:preset.base,key,model,
+      models:{planner:model,writer:model,extractor:model}};
+  }
+  return {current:()=>current, describe, activate};
+}
+
 export function createSettings(data, env = process.env) {
   const filename = path.join(data, "settings.json");
   const inherited = { ...env };
